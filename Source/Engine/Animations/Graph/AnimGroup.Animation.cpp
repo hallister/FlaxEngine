@@ -320,6 +320,24 @@ public:
 
             // Extract local node transformation
             localMatrix.Decompose(target);
+
+            // The rotation above turns the node about the source node's place, which only matches the target node's place
+            // when both skeletons share proportions; otherwise every turned node is also moved, lengthening or shortening
+            // its bone (badly at the hands and fingers, the furthest from the source's). Keep the target's own bind offset
+            // from its parent instead, plus whatever the animation changes of the source's (root motion, pelvis, IK nodes),
+            // carried from the source parent's bind space into the target parent's
+            Vector3 change = source.Translation - sourceNode.LocalTransform.Translation;
+            if (!change.IsZero())
+            {
+                Float3 scale, translation;
+                Quaternion sourceParentRotation = Quaternion::Identity, targetParentRotation = Quaternion::Identity;
+                if (sourceNode.ParentIndex != -1)
+                    sourcePosePtr[sourceNode.ParentIndex].Decompose(scale, sourceParentRotation, translation);
+                if (targetNode.ParentIndex != -1)
+                    targetPosePtr[targetNode.ParentIndex].Decompose(scale, targetParentRotation, translation);
+                change = Vector3::Transform(Vector3::Transform(change, sourceParentRotation), targetParentRotation.Conjugated());
+            }
+            target.Translation = targetNode.LocalTransform.Translation + change;
         }
     }
 
