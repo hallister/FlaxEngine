@@ -587,6 +587,7 @@ namespace
 
     bool _queriesHitTriggers = true;
     bool _enableCCD = true;
+    bool _enableCollisionEvents = true;
     PhysicsCombineMode _frictionCombineMode = PhysicsCombineMode::Average;
     PhysicsCombineMode _restitutionCombineMode = PhysicsCombineMode::Average;
 
@@ -705,6 +706,9 @@ PxFilterFlags FilterShader(
     // Send events for the kinematic actors but don't solve the contact
     if (PxFilterObjectIsKinematic(attributes0) && PxFilterObjectIsKinematic(attributes1))
     {
+        // Without collision events there is nothing to send
+        if (!_enableCollisionEvents)
+            return PxFilterFlag::eKILL;
         pairFlags |= PxPairFlag::eNOTIFY_TOUCH_FOUND;
         pairFlags |= PxPairFlag::eNOTIFY_TOUCH_LOST;
         pairFlags |= PxPairFlag::eDETECT_DISCRETE_CONTACT;
@@ -716,10 +720,14 @@ PxFilterFlags FilterShader(
     {
         pairFlags |= PxPairFlag::eSOLVE_CONTACT;
         pairFlags |= PxPairFlag::eDETECT_DISCRETE_CONTACT;
-        pairFlags |= PxPairFlag::eNOTIFY_TOUCH_FOUND;
-        pairFlags |= PxPairFlag::eNOTIFY_TOUCH_LOST;
-        pairFlags |= PxPairFlag::ePOST_SOLVER_VELOCITY;
-        pairFlags |= PxPairFlag::eNOTIFY_CONTACT_POINTS;
+        if (_enableCollisionEvents)
+        {
+            // Contact reports for the collision events
+            pairFlags |= PxPairFlag::eNOTIFY_TOUCH_FOUND;
+            pairFlags |= PxPairFlag::eNOTIFY_TOUCH_LOST;
+            pairFlags |= PxPairFlag::ePOST_SOLVER_VELOCITY;
+            pairFlags |= PxPairFlag::eNOTIFY_CONTACT_POINTS;
+        }
         if (_enableCCD)
             pairFlags |= PxPairFlag::eDETECT_CCD_CONTACT;
         return PxFilterFlag::eDEFAULT;
@@ -1773,6 +1781,7 @@ void PhysicsBackend::ApplySettings(const PhysicsSettings& settings)
 {
     _queriesHitTriggers = settings.QueriesHitTriggers;
     _enableCCD = !settings.DisableCCD;
+    _enableCollisionEvents = !settings.DisableCollisionEvents;
     _frictionCombineMode = settings.FrictionCombineMode;
     _restitutionCombineMode = settings.RestitutionCombineMode;
 

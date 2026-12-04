@@ -89,6 +89,12 @@ public:
     bool DisableCCD = false;
 
     /// <summary>
+    /// If true, colliders don't receive collision enter and exit events, and the physics backend doesn't generate contact reports for them. This is an optimization when no game code uses collision events. Trigger events are unaffected. A change applies to collider pairs that start overlapping after it.
+    /// </summary>
+    API_FIELD(Attributes="EditorOrder(72), EditorDisplay(\"Simulation\")")
+    bool DisableCollisionEvents = false;
+
+    /// <summary>
     /// Broad phase algorithm to use in the simulation.
     /// </summary>
     API_FIELD(Attributes="EditorOrder(71), EditorDisplay(\"Simulation\")")

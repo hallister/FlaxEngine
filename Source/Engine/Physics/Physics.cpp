@@ -63,6 +63,7 @@ void PhysicsSettings::Serialize(SerializeStream& stream, const void* otherObj)
     SERIALIZE(FrictionCombineMode);
     SERIALIZE(RestitutionCombineMode);
     SERIALIZE(DisableCCD);
+    SERIALIZE(DisableCollisionEvents);
     SERIALIZE(BroadPhaseType);
     SERIALIZE(SolverType);
     SERIALIZE(MaxDeltaTime);
@@ -89,6 +90,7 @@ void PhysicsSettings::Deserialize(DeserializeStream& stream, ISerializeModifier*
     DESERIALIZE(FrictionCombineMode);
     DESERIALIZE(RestitutionCombineMode);
     DESERIALIZE(DisableCCD);
+    DESERIALIZE(DisableCollisionEvents);
     DESERIALIZE(BroadPhaseType);
     DESERIALIZE(SolverType);
     DESERIALIZE(MaxDeltaTime);
