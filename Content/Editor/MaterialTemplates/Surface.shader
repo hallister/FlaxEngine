@@ -155,7 +155,7 @@ GeometryData InterpolateGeometry(GeometryData p0, float w0, GeometryData p1, flo
 MaterialInput GetMaterialInput(PixelInput input)
 {
 	MaterialInput output = GetGeometryMaterialInput(input.Geometry);
-	output.Object = LoadObject(ObjectsBuffer, input.Geometry.ObjectIndex);
+	output.Object = LoadDrawObject(ObjectsBuffer, input.Geometry.ObjectIndex);
 	output.TwoSidedSign = output.Object.WorldDeterminantSign * (input.IsFrontFace ? 1.0 : -1.0);
 	output.SvPosition = input.Position;
 #if USE_CUSTOM_VERTEX_INTERPOLATORS
@@ -331,7 +331,7 @@ VertexOutput VS(ModelInput input)
 #else
 	output.Geometry.ObjectIndex = DrawObjectIndex;
 #endif
-	ObjectData object = LoadObject(ObjectsBuffer, output.Geometry.ObjectIndex);
+	ObjectData object = LoadDrawObject(ObjectsBuffer, output.Geometry.ObjectIndex);
 
 	// Compute world space vertex position
 	output.Geometry.WorldPosition = mul(float4(input.Position.xyz, 1), object.WorldMatrix).xyz;
@@ -407,7 +407,7 @@ float4 VS_Depth(ModelInput_PosOnly input) : SV_Position
 #else
 	uint objectIndex = DrawObjectIndex;
 #endif
-	ObjectData object = LoadObject(ObjectsBuffer, objectIndex);
+	ObjectData object = LoadDrawObject(ObjectsBuffer, objectIndex);
 
 	// Transform vertex position into the screen
 	float3 worldPosition = mul(float4(input.Position.xyz, 1), object.WorldMatrix).xyz;
@@ -483,7 +483,7 @@ VertexOutput VS_Skinned(ModelInput_Skinned input)
 #else
 	output.Geometry.ObjectIndex = DrawObjectIndex;
 #endif
-	ObjectData object = LoadObject(ObjectsBuffer, output.Geometry.ObjectIndex);
+	ObjectData object = LoadDrawObject(ObjectsBuffer, output.Geometry.ObjectIndex);
 	
 	// Perform skinning
 	float3x4 boneMatrix = GetBoneMatrix(input, object.SkinningOffset);

@@ -121,7 +121,7 @@ void IMaterial::BindParameters::BindDrawData()
 
     // Setup data
     MaterialShaderDataPerDraw perDraw;
-    perDraw.DrawPadding = Float3::Zero;
+    perDraw.DrawObjectsOffset = Float3::Zero;
     perDraw.DrawObjectIndex = 0;
 
     // Update constants
