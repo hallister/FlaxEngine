@@ -291,7 +291,7 @@ void Mesh::Draw(const RenderContextBatch& renderContextBatch, MaterialBase* mate
 
 namespace
 {
-    void AddObjectsDraw(const RenderContext& renderContext, const MeshBase& mesh, MaterialBase* material, GPUBuffer* objects, uint32 startObject, int32 objectsCount, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const Vector3& objectsOrigin, const BoundingSphere& worldBounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes)
+    void AddObjectsDraw(const RenderContext& renderContext, const MeshBase& mesh, MaterialBase* material, GPUBuffer* objects, uint32 startObject, int32 objectsCount, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const Vector3& objectsOrigin, const BoundingSphere& worldBounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes, uint8 stencilValue)
     {
         if (!material || !material->IsSurface() || !mesh.IsInitialized() || !objects)
             return;
@@ -329,7 +329,7 @@ namespace
         drawCall.Surface.GeometrySize = mesh.GetBox().GetSize();
         drawCall.Surface.PrevWorld = Matrix::Identity;
         drawCall.PerInstanceRandom = 0.0f;
-        drawCall.StencilValue = 0;
+        drawCall.StencilValue = stencilValue;
         if (indirectArgs)
         {
             drawCall.InstanceCount = 0;
@@ -359,18 +359,18 @@ namespace
     }
 }
 
-void Mesh::DrawInstances(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, int32 startObject, int32 objectsCount, const Vector3& objectsOrigin, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes) const
+void Mesh::DrawInstances(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, int32 startObject, int32 objectsCount, const Vector3& objectsOrigin, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes, uint8 stencilValue) const
 {
     if (objectsCount <= 0 || startObject < 0)
         return;
-    AddObjectsDraw(renderContext, *this, material, objects, (uint32)startObject, objectsCount, nullptr, 0, objectsOrigin, bounds, flags, receiveDecals, drawModes);
+    AddObjectsDraw(renderContext, *this, material, objects, (uint32)startObject, objectsCount, nullptr, 0, objectsOrigin, bounds, flags, receiveDecals, drawModes, stencilValue);
 }
 
-void Mesh::DrawInstancesIndirect(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const Vector3& objectsOrigin, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes) const
+void Mesh::DrawInstancesIndirect(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const Vector3& objectsOrigin, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes, uint8 stencilValue) const
 {
     if (!indirectArgs)
         return;
-    AddObjectsDraw(renderContext, *this, material, objects, 0, 0, indirectArgs, indirectArgsOffset, objectsOrigin, bounds, flags, receiveDecals, drawModes);
+    AddObjectsDraw(renderContext, *this, material, objects, 0, 0, indirectArgs, indirectArgsOffset, objectsOrigin, bounds, flags, receiveDecals, drawModes, stencilValue);
 }
 
 void Mesh::Draw(const RenderContext& renderContext, const DrawInfo& info, float lodDitherFactor) const
