@@ -270,8 +270,11 @@ struct DrawBatch
 struct FLAXENGINE_API BatchedDrawCall
 {
     DrawCall DrawCall;
-    uint32 ObjectsStartIndex = 0; // Index of the instances start in the ObjectsBuffer (set internally). 32-bit as a frame can have over 65535 objects.
+    uint32 ObjectsStartIndex = 0; // Index of the instances start in the ObjectsBuffer (set internally, or by the caller with an external ObjectsBuffer). 32-bit as a frame can have over 65535 objects.
     Array<struct ShaderObjectData, ConcurrentArenaAllocation> Instances;
+
+    // Optional caller's GPU buffer with the instances data (ShaderObjectData per instance, as a typed R32G32B32A32_Float buffer, 8 elements per instance), eg. filled once or by a compute shader. When set, Instances is not used: DrawCall.InstanceCount instances are drawn from ObjectsBuffer starting at ObjectsStartIndex, or by DrawCall.Draw.IndirectArgsBuffer when InstanceCount is 0 (its StartInstanceLocation indexes ObjectsBuffer). It must stay alive until the frame is rendered.
+    GPUBuffer* ObjectsBuffer = nullptr;
 
     BatchedDrawCall() { CRASH; } // Don't use it
     BatchedDrawCall(RenderList* list);

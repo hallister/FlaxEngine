@@ -287,6 +287,77 @@ void Mesh::Draw(const RenderContextBatch& renderContextBatch, MaterialBase* mate
     renderContext.List->AddDrawCall(renderContextBatch, drawModes, flags, shadowsMode, bounds, drawCall, receiveDecals, sortOrder);
 }
 
+namespace
+{
+    void AddObjectsDraw(const RenderContext& renderContext, const MeshBase& mesh, MaterialBase* material, GPUBuffer* objects, uint32 startObject, int32 objectsCount, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes)
+    {
+        if (!material || !material->IsSurface() || !mesh.IsInitialized() || !objects)
+            return;
+        drawModes &= material->GetDrawModes() & renderContext.View.Pass;
+        if (EnumHasAnyFlags(drawModes, DrawPass::Forward) && !material->IsForwardOrderIndependent())
+            drawModes &= ~DrawPass::Forward; // Sorted transparency needs per-instance draw calls
+        if (drawModes == DrawPass::None)
+            return;
+        if (!renderContext.View.IsCullingDisabled && !renderContext.View.CullingFrustum.Intersects(bounds))
+            return;
+        RenderList* list = renderContext.List;
+
+        // Setup draw call batch
+        BatchedDrawCall batch(list);
+        DrawCall& drawCall = batch.DrawCall;
+        mesh.GetDrawCallGeometry(drawCall);
+        drawCall.Material = material;
+        drawCall.World = Matrix::Identity;
+        drawCall.ObjectPosition = bounds.Center;
+        drawCall.ObjectRadius = (float)bounds.Radius;
+        drawCall.Surface.GeometrySize = mesh.GetBox().GetSize();
+        drawCall.Surface.PrevWorld = Matrix::Identity;
+        drawCall.PerInstanceRandom = 0.0f;
+        drawCall.StencilValue = 0;
+        if (indirectArgs)
+        {
+            drawCall.InstanceCount = 0;
+            drawCall.Draw.IndirectArgsBuffer = indirectArgs;
+            drawCall.Draw.IndirectArgsOffset = indirectArgsOffset;
+        }
+        else
+        {
+            drawCall.InstanceCount = objectsCount;
+        }
+        batch.ObjectsBuffer = objects;
+        batch.ObjectsStartIndex = startObject;
+        const int32 batchIndex = list->BatchedDrawCalls.Add(MoveTemp(batch));
+
+        // Add draw call to proper draw lists
+        if (EnumHasAnyFlags(drawModes, DrawPass::Depth))
+            list->DrawCallsLists[(int32)DrawCallsListType::Depth].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::GBuffer))
+            list->DrawCallsLists[(int32)(receiveDecals ? DrawCallsListType::GBuffer : DrawCallsListType::GBufferNoDecals)].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::Distortion))
+            list->DrawCallsLists[(int32)DrawCallsListType::Distortion].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::Forward))
+            list->DrawCallsLists[(int32)DrawCallsListType::Forward].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::MotionVectors) && (flags & StaticFlags::Transform) == StaticFlags::None)
+            list->DrawCallsLists[(int32)DrawCallsListType::MotionVectors].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::Custom))
+            list->DrawCallsLists[(int32)DrawCallsListType::Custom].PreBatchedDrawCalls.Add(batchIndex);
+    }
+}
+
+void Mesh::DrawInstances(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, int32 startObject, int32 objectsCount, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes) const
+{
+    if (objectsCount <= 0 || startObject < 0)
+        return;
+    AddObjectsDraw(renderContext, *this, material, objects, (uint32)startObject, objectsCount, nullptr, 0, bounds, flags, receiveDecals, drawModes);
+}
+
+void Mesh::DrawInstancesIndirect(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes) const
+{
+    if (!indirectArgs)
+        return;
+    AddObjectsDraw(renderContext, *this, material, objects, 0, 0, indirectArgs, indirectArgsOffset, bounds, flags, receiveDecals, drawModes);
+}
+
 void Mesh::Draw(const RenderContext& renderContext, const DrawInfo& info, float lodDitherFactor) const
 {
     const auto& entry = info.Buffer->At(_materialSlotIndex);
