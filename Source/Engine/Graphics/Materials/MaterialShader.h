@@ -10,7 +10,7 @@
 /// <summary>
 /// Current materials shader version.
 /// </summary>
-#define MATERIAL_GRAPH_VERSION 188
+#define MATERIAL_GRAPH_VERSION 189
 
 class Material;
 class GPUShader;
@@ -19,7 +19,7 @@ class MemoryReadStream;
 
 // Draw pipeline constant buffer (with per-draw constants at slot 2)
 GPU_CB_STRUCT(MaterialShaderDataPerDraw {
-    Float3 DrawPadding;
+    Float3 DrawObjectsOffset;
     uint32 DrawObjectIndex;
     });
 

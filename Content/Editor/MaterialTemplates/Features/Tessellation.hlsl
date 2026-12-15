@@ -34,7 +34,7 @@ MaterialInput GetMaterialInput(TessalationDSToPS input)
 {
 	MaterialInput output = GetGeometryMaterialInput(input.Geometry);
 #if USE_PER_DRAW_CONSTANTS
-	output.Object = LoadObject(ObjectsBuffer, input.Geometry.ObjectIndex);
+	output.Object = LoadDrawObject(ObjectsBuffer, input.Geometry.ObjectIndex);
 #else
 	LoadObjectFromCB(output.Object);
 #endif
@@ -184,7 +184,7 @@ TessalationDSToPS DS(TessalationPatch constantData, float3 barycentricCoords : S
 	output.Position = mul(float4(output.Geometry.WorldPosition, 1), ViewProjectionMatrix);
 #if USE_PER_DRAW_CONSTANTS && USE_PER_VIEW_CONSTANTS
 	// Draw over the scene on the view's foreground layers
-	output.Position = ApplyForegroundDepth(output.Position, LoadObject(ObjectsBuffer, output.Geometry.ObjectIndex));
+	output.Position = ApplyForegroundDepth(output.Position, LoadDrawObject(ObjectsBuffer, output.Geometry.ObjectIndex));
 #endif
 
 	return output;

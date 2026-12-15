@@ -158,6 +158,41 @@ public:
     void Draw(API_PARAM(Ref) const RenderContextBatch& renderContextBatch, MaterialBase* material, API_PARAM(Ref) const Matrix& world, StaticFlags flags = StaticFlags::None, bool receiveDecals = true, DrawPass drawModes = DrawPass::Default, float perInstanceRandom = 0.0f, int8 sortOrder = 0, uint8 stencilValue = 0, ShadowsCastingMode shadowsMode = ShadowsCastingMode::All) const;
 
     /// <summary>
+    /// Draws many instances of the mesh from a caller's GPU buffer of objects data, without any per-instance work on the CPU (eg. for vegetation laid once and kept on the GPU).
+    /// </summary>
+    /// <remarks>
+    /// The objects buffer holds one ShaderObjectData per instance (8 x float4: world matrix rows with translation in W, the previous frame's world matrix rows, geometry size and per-instance random, packed LOD dither/flags and lightmap area), as a typed buffer of PixelFormat.R32G32B32A32_Float with the ShaderResource flag. Its translations are relative to objectsOrigin: each draw moves them by objectsOrigin's offset from the view's origin, so the buffer stays right in every view and across large world origin shifts with no rewrite. The buffer must stay alive until the frame is rendered. The instances are culled as a whole by the given bounds. Forward materials are drawn only if order-independent (IMaterial::IsForwardOrderIndependent); the Distortion pass isn't drawn (it isn't instanced). Each object's layer (eg. for foreground layers) is the one packed in its data; the stencil gets stencilValue for all of them.
+    /// </remarks>
+    /// <param name="renderContext">The rendering context.</param>
+    /// <param name="material">The material to use for rendering.</param>
+    /// <param name="objects">The objects buffer with the instances data.</param>
+    /// <param name="startObject">The index of the first instance to draw in the objects buffer.</param>
+    /// <param name="objectsCount">The amount of instances to draw.</param>
+    /// <param name="objectsOrigin">The world position the objects' translations are relative to.</param>
+    /// <param name="bounds">The world bounds of all the drawn instances, used for culling.</param>
+    /// <param name="flags">The object static flags.</param>
+    /// <param name="receiveDecals">True if rendered geometry can receive decals, otherwise false.</param>
+    /// <param name="drawModes">The draw passes to use for rendering this object.</param>
+    /// <param name="stencilValue">The objects' stencil value.</param>
+    API_FUNCTION() void DrawInstances(API_PARAM(Ref) const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, int32 startObject, int32 objectsCount, API_PARAM(Ref) const Vector3& objectsOrigin, API_PARAM(Ref) const BoundingSphere& bounds, StaticFlags flags = StaticFlags::None, bool receiveDecals = true, DrawPass drawModes = DrawPass::Default, uint8 stencilValue = 0) const;
+
+    /// <summary>
+    /// Draws instances of the mesh from a caller's GPU buffer of objects data, with the instances count and start from a GPU buffer of indirect draw arguments (eg. filled by GPU culling). See <see cref="DrawInstances"/> for the objects buffer.
+    /// </summary>
+    /// <param name="renderContext">The rendering context.</param>
+    /// <param name="material">The material to use for rendering.</param>
+    /// <param name="objects">The objects buffer with the instances data.</param>
+    /// <param name="indirectArgs">The buffer with GPUDrawIndexedIndirectArgs (with the Argument flag). Its StartInstanceLocation indexes the objects buffer.</param>
+    /// <param name="indirectArgsOffset">The offset (in bytes) of the arguments in the indirect arguments buffer.</param>
+    /// <param name="objectsOrigin">The world position the objects' translations are relative to.</param>
+    /// <param name="bounds">The world bounds of all the drawn instances, used for culling.</param>
+    /// <param name="flags">The object static flags.</param>
+    /// <param name="receiveDecals">True if rendered geometry can receive decals, otherwise false.</param>
+    /// <param name="drawModes">The draw passes to use for rendering this object.</param>
+    /// <param name="stencilValue">The objects' stencil value.</param>
+    API_FUNCTION() void DrawInstancesIndirect(API_PARAM(Ref) const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, API_PARAM(Ref) const Vector3& objectsOrigin, API_PARAM(Ref) const BoundingSphere& bounds, StaticFlags flags = StaticFlags::None, bool receiveDecals = true, DrawPass drawModes = DrawPass::Default, uint8 stencilValue = 0) const;
+
+    /// <summary>
     /// Draws the mesh.
     /// </summary>
     /// <param name="renderContext">The rendering context.</param>
