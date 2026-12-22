@@ -78,12 +78,12 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
     return 1 - lightAmountMax * distanceFade;
 }
 
-// Calculates how much of the light gets past the screen-space contact shadows. On subsurface materials (eg. foliage) they fade with the opacity as the light goes through thin surfaces, so masses of them (eg. grass) can be drawn without hard contact shadows
+// Calculates how much of the light gets past the screen-space contact shadows. On subsurface materials (eg. foliage) they fade out over the upper half of the opacity as the light goes through thin surfaces, so masses of them (eg. grass) can be drawn without hard contact shadows. The lower half is left out, as opacity controls the shadow on the light passing through the surface too (see CalculateSubsurfaceOcclusion)
 float GetContactShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 lightDirection, float dither)
 {
-    float strength = IsSubsurfaceMode(gBuffer.ShadingModel) ? gBuffer.CustomData.a : 1.0f;
+    float strength = IsSubsurfaceMode(gBuffer.ShadingModel) ? saturate(gBuffer.CustomData.a * 2.0f - 1.0f) : 1.0f;
     BRANCH
-    if (strength <= 0)
+    if (strength < 0.01f) // Half opacity is slightly above 0.5 in 8-bit GBuffer
         return 1.0f;
     float contactShadow = RayCastScreenSpaceShadow(gBufferData, gBuffer, gBuffer.WorldPos, lightDirection, ContactShadowsLength, dither);
     return lerp(1.0f, contactShadow, strength);
