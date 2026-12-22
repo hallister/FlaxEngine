@@ -133,7 +133,7 @@ public:
     GPUTexture* TemporalAA = nullptr;
     uint64 LastFrameTemporalAA = 0;
 
-    // Helper target for the temporal AA with how much each pixel flickers with the jitter sequence (x) and whether its history was clipped (y).
+    // Helper target for the temporal AA with how much each pixel flickers with the jitter sequence (x), and how recently it moved, whether its history was clipped and how recently it was an edge against the sky, packed together (y).
     // Should be released if not used for a few frames.
     GPUTexture* TemporalAAFlicker = nullptr;
     uint64 LastFrameTemporalAAFlicker = 0;
