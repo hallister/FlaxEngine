@@ -304,7 +304,7 @@ namespace
 #endif
         if (!indirectArgs && (uint64)startObject + (uint64)objectsCount > (uint64)(objects->GetSize() / sizeof(ShaderObjectData)))
         {
-            LOG(Error, "Mesh instances {0}-{1} are out of the objects buffer '{2}' ({3} objects).", startObject, startObject + objectsCount, objects->GetName(), objects->GetSize() / (uint32)sizeof(ShaderObjectData));
+            LOG(Error, "Mesh instances {0}-{1} are out of the objects buffer ({2} objects).", startObject, startObject + objectsCount, objects->GetSize() / (uint32)sizeof(ShaderObjectData));
             return;
         }
         drawModes &= material->GetDrawModes() & renderContext.View.Pass;
