@@ -10,12 +10,14 @@
 #define UNJITTER_VELOCITY_DEPTH 0
 #define MINMAX_3X3 1
 #define DISOCCLUSION_REJECTION 1
+#define FLICKER_REDUCTION 1
 //#define MINMAX_3X3_ROUNDED 1
 //#define MINMAX_4TAP_VARYING 1
 #define DEBUG_LUMINANCE_DIFF 0
 #define DEBUG_MOTION 0
 #define DEBUG_VELOCITY_REJECTION 0
 #define DEBUG_DISOCCLUSION 0
+#define DEBUG_FLICKER 0
 
 #define NO_GBUFFER_SAMPLING
 #define NEED_DEPTH_VELOCITY (MINMAX_4TAP_VARYING)
@@ -45,6 +47,7 @@ Texture2D Input : register(t0);
 Texture2D InputHistory : register(t1);
 Texture2D MotionVectors : register(t2);
 Texture2D Depth : register(t3);
+Texture2D FlickerHistory : register(t4);
 
 // Samples nearby pixels and returns (uv, raw depth) of the closest one to camera.
 float3 FindClosestDepth3x3(float2 uv)
@@ -155,10 +158,12 @@ META_PS(true, FEATURE_LEVEL_ES2)
 META_PERMUTATION_1(QUALITY=0)
 META_PERMUTATION_1(QUALITY=1)
 META_PERMUTATION_1(QUALITY=2)
-float4 PS(Quad_VS2PS input) : SV_Target0
+float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
 {
     // Sample velocity and depth
     VelocityDepth velocityDepth = SampleVelocityDepth(input.TexCoord);
+
+    flicker = 0;
 
     // Sample image and history
 #if UNJITTER_INPUT
@@ -228,7 +233,65 @@ float4 PS(Quad_VS2PS input) : SV_Target0
     current = clamp(current, 0, HDR_CLAMP_MAX);
 
     // Clamp current sample to neighbourhood pixels nearby colors to reduce ghosting artifacts
-    history = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
+    float4 historyClipped = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
+#if FLICKER_REDUCTION
+    // Details thinner than a pixel in front of the sky (eg. leaves, twigs) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
+    // Such pixels start being clipped again and again. Count the starts (x - flicker amount) and let pixels with two or more recent ones keep most of what clipping cuts off.
+    // It's only for the edges against the sky, where the contrast is the highest and nothing else changes fast: effects in front of surfaces (eg. bullet hits, sparks) come and go as often and would leave trails.
+    // The amounts are whole steps of the 8-bit target
+    const float flickerStep = 77.0f / 255.0f; // Added by each start of clipping
+    const float flickerDecay = 1.0f / 255.0f; // Taken off each frame, slow as details that move (eg. leaves in the wind) are clipped at irregular times
+    const float flickerThreshold = 0.31f; // Over a single start, so one change in the scene (eg. flash, light) is clipped
+    const float flickerMinCut = 0.1f; // Relative luminance change from which clipping counts
+    const float flickerMaxPixels = 0.5f; // Motion (in pixels per frame) up to which flickering pixels keep what clipping cuts off, none from twice that as it would leave trails
+    const float flickerMovingFrames = 7.0f; // Frames for which a pixel still counts as moving, so what moved away from it is clipped first
+    const float flickerKeep = 0.9f; // Share of the clipped off part that flickering pixels keep
+    const float flickerMaxRatio = 64.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it (bright clouds behind dark leaves), none from twice that
+    const float flickerEdgeFrames = 12.0f; // Frames for which a pixel still counts as an edge against the sky, more than the 8 of the jitter sequence (see RenderView::Prepare) as some of them see only one side of it
+    float2 flickerPrev = SAMPLE_RT(FlickerHistory, input.TexCoord - velocityDepth.xy).xy;
+
+    // The second channel packs how many frames are left as moving (0-7, times 32), whether the last frame was clipped (16) and how many frames are left as an edge against the sky (0-15)
+    float flickerPacked = floor(flickerPrev.y * 255.0f + 0.5f);
+    float movingFrames = floor(flickerPacked / 32.0f);
+    flickerPacked -= movingFrames * 32.0f;
+    float wasClipped = step(16.0f, flickerPacked);
+    float edgeFrames = max(flickerPacked - wasClipped * 16.0f - 1.0f, 0.0f);
+    float depthMin = 1.0f, depthMax = 0.0f;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float depth = SAMPLE_RT_DEPTH(Depth, input.TexCoord + ScreenSizeInv * float2(x, y));
+            depthMin = min(depthMin, depth);
+            depthMax = max(depthMax, depth);
+        }
+    }
+#if REVERSE_Z
+    bool isSkyEdge = depthMin <= 0.0f && depthMax > 0.0f;
+#else
+    bool isSkyEdge = depthMax >= 1.0f && depthMin < 1.0f;
+#endif
+    edgeFrames = isSkyEdge ? flickerEdgeFrames : edgeFrames;
+
+    float historyLum = Luminance(history.rgb);
+    float historyClippedLum = Luminance(historyClipped.rgb);
+    float lumMax = max(max(historyLum, historyClippedLum), 0.0001f);
+    float lumMin = max(min(historyLum, historyClippedLum), 0.0001f);
+    float isClipped = lumMax - lumMin > flickerMinCut * lumMax ? 1.0f : 0.0f;
+    float clipStarted = isClipped * (1.0f - wasClipped);
+    float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels);
+    movingFrames = flickerStill > 0.0f ? max(movingFrames - 1.0f, 0.0f) : flickerMovingFrames;
+    flickerStill *= step(movingFrames, 0.5f);
+    flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay) * step(0.5f, edgeFrames);
+    flicker.y = (movingFrames * 32.0f + isClipped * 16.0f + edgeFrames) / 255.0f;
+#if DEBUG_FLICKER
+    return flicker.xxxx;
+#endif
+    float flickerAmount = step(flickerThreshold, flickerPrev.x) * step(0.5f, edgeFrames) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
+    history = lerp(historyClipped, history, flickerKeep * flickerAmount * flickerStill);
+#else
+    history = historyClipped;
+#endif
     //history = clamp(history, cMin, cMax);
 
     // Calculate history weight from unbiased luminance diff
@@ -266,6 +329,11 @@ float4 PS(Quad_VS2PS input) : SV_Target0
     // Relative term: the difference is a large share of the motion; absolute term: it's over a pixel
     float disocclusion = saturate((velocityDiff / velocityLength - disocclusionRatio) * disocclusionRatioScale);
     disocclusion *= saturate(velocityDiff - disocclusionMinPixels);
+#if FLICKER_REDUCTION
+    // Leaves that move in front of the still sky differ in motion from the gaps between them, which would reject the history of flickering pixels each time the jitter moves them from one to the other.
+    // It's still clipped, so it can't leave long trails
+    disocclusion *= 1.0f - flickerAmount;
+#endif
 #if DEBUG_DISOCCLUSION
     return disocclusion.xxxx;
 #endif
