@@ -78,6 +78,17 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
     return 1 - lightAmountMax * distanceFade;
 }
 
+// Calculates how much of the light gets past the screen-space contact shadows. On subsurface materials (eg. foliage) they fade with the opacity as the light goes through thin surfaces, so masses of them (eg. grass) can be drawn without hard contact shadows
+float GetContactShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 lightDirection, float dither)
+{
+    float strength = IsSubsurfaceMode(gBuffer.ShadingModel) ? gBuffer.CustomData.a : 1.0f;
+    BRANCH
+    if (strength <= 0)
+        return 1.0f;
+    float contactShadow = RayCastScreenSpaceShadow(gBufferData, gBuffer, gBuffer.WorldPos, lightDirection, ContactShadowsLength, dither);
+    return lerp(1.0f, contactShadow, strength);
+}
+
 #endif
 
 // Vertex Shader for shadow volume model rendering
@@ -121,7 +132,7 @@ float4 PS_DirLight(Quad_VS2PS input) : SV_Target0
 #if CONTACT_SHADOWS
     // Calculate screen-space contact shadow
     float dither = InterleavedGradientNoise(input.Position.xy, FrameIndexMod8);
-    float contactShadow = RayCastScreenSpaceShadow(gBufferData, gBuffer, gBuffer.WorldPos, Light.Direction, ContactShadowsLength, dither);
+    float contactShadow = GetContactShadow(gBufferData, gBuffer, Light.Direction, dither);
     shadow.SurfaceShadow = min(shadow.SurfaceShadow, contactShadow);
 #endif
 
@@ -165,7 +176,7 @@ float4 PS_LocalLight(Model_VS2PS input) : SV_Target0
 #if CONTACT_SHADOWS
     // Calculate screen-space contact shadow
     float dither = InterleavedGradientNoise(input.ScreenPos.xy, FrameIndexMod8);
-    float contactShadow = RayCastScreenSpaceShadow(gBufferData, gBuffer, gBuffer.WorldPos, normalize(Light.Position - gBuffer.WorldPos), ContactShadowsLength, dither);
+    float contactShadow = GetContactShadow(gBufferData, gBuffer, normalize(Light.Position - gBuffer.WorldPos), dither);
     shadow.SurfaceShadow = min(shadow.SurfaceShadow, contactShadow);
 #endif
 
