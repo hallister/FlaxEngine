@@ -236,17 +236,21 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     float4 historyClipped = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
 #if FLICKER_REDUCTION
     // Details thinner than a pixel (eg. grass blades, leaves) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
-    // Such pixels start being clipped again and again, while a change in the scene (eg. flash, light, shadow) starts it once or twice. Count the starts (x - flicker amount, y - whether the last frame was clipped) and let only pixels with a few recent ones keep most of what clipping cuts off.
-    const float flickerStep = 0.3f; // Added by each start of clipping, so the third one within the decay time makes a pixel a flickering one
-    const float flickerDecay = flickerStep / 32.0f; // Taken off each frame, one start is forgotten after 4 jitter sequences (8 frames each, see RenderView::Prepare)
+    // Such pixels start being clipped again and again, while a change in the scene (eg. flash, light, shadow) starts it once or twice, or less often if it repeats (eg. gun fire). Count the starts (x - flicker amount, y - whether the last frame was clipped) and let only pixels with a few recent ones keep most of what clipping cuts off.
+    // The amounts are whole steps of the 8-bit target
+    const float flickerStep = 77.0f / 255.0f; // Added by each start of clipping
+    const float flickerDecay = 5.0f / 255.0f; // Taken off each frame, so starts add up only when they repeat within 15 frames (the jitter sequence is 8 frames long, see RenderView::Prepare)
     const float flickerThreshold = 0.6f;
     const float flickerMinCut = 0.1f; // Relative luminance change from which clipping counts
     const float flickerMaxPixels = 0.5f; // Motion (in pixels per frame) up to which flicker is counted, it's reset from twice that
     const float flickerKeep = 0.8f; // Share of the clipped off part that flickering pixels keep, low enough for what doesn't come back to fade out quickly
+    const float flickerMaxRatio = 8.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it, none from twice that: bright flashes are always clipped
     float2 flickerPrev = SAMPLE_RT(FlickerHistory, input.TexCoord - velocityDepth.xy).xy;
     float historyLum = Luminance(history.rgb);
     float historyClippedLum = Luminance(historyClipped.rgb);
-    float isClipped = abs(historyLum - historyClippedLum) > flickerMinCut * max(max(historyLum, historyClippedLum), 0.0001f) ? 1.0f : 0.0f;
+    float lumMax = max(max(historyLum, historyClippedLum), 0.0001f);
+    float lumMin = max(min(historyLum, historyClippedLum), 0.0001f);
+    float isClipped = lumMax - lumMin > flickerMinCut * lumMax ? 1.0f : 0.0f;
     float clipStarted = isClipped * (1.0f - step(0.5f, flickerPrev.y));
     float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels);
     flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay) * flickerStill;
@@ -254,7 +258,8 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
 #if DEBUG_FLICKER
     return flicker.xxxx;
 #endif
-    history = lerp(historyClipped, history, flickerKeep * step(flickerThreshold, flickerPrev.x));
+    float flickerAmount = step(flickerThreshold, flickerPrev.x) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
+    history = lerp(historyClipped, history, flickerKeep * flickerAmount);
 #else
     history = historyClipped;
 #endif
