@@ -68,7 +68,7 @@ void RenderBuffers::ReleaseUnusedMemory()
 	}
     UPDATE_LAZY_KEEP_RT(TemporalSSR);
     UPDATE_LAZY_KEEP_RT(TemporalAA);
-    UPDATE_LAZY_KEEP_RT(TemporalAAStillness);
+    UPDATE_LAZY_KEEP_RT(TemporalAAFlicker);
     UPDATE_LAZY_KEEP_RT(HalfResDepth);
     UPDATE_LAZY_KEEP_RT(HiZ[0]);
     UPDATE_LAZY_KEEP_RT(HiZ[1]);
@@ -306,7 +306,7 @@ void RenderBuffers::Release()
 	LastFrame##name = 0
     UPDATE_LAZY_KEEP_RT(TemporalSSR);
     UPDATE_LAZY_KEEP_RT(TemporalAA);
-    UPDATE_LAZY_KEEP_RT(TemporalAAStillness);
+    UPDATE_LAZY_KEEP_RT(TemporalAAFlicker);
     UPDATE_LAZY_KEEP_RT(HalfResDepth);
     UPDATE_LAZY_KEEP_RT(HiZ[0]);
     UPDATE_LAZY_KEEP_RT(HiZ[1]);

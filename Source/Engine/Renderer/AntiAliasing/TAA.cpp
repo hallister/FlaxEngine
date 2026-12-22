@@ -78,7 +78,7 @@ void TAA::Render(const RenderContext& renderContext, GPUTexture* input, GPUTextu
     // Get history buffers
     bool resetHistory = renderContext.Task->IsCameraCut;
     renderContext.Buffers->LastFrameTemporalAA = Engine::FrameCount;
-    renderContext.Buffers->LastFrameTemporalAAStillness = Engine::FrameCount;
+    renderContext.Buffers->LastFrameTemporalAAFlicker = Engine::FrameCount;
     const auto tempDesc = GPUTextureDescription::New2D(output->Width(), output->Height(), output->Format());
     if (renderContext.Buffers->TemporalAA == nullptr)
     {
@@ -99,25 +99,25 @@ void TAA::Render(const RenderContext& renderContext, GPUTexture* input, GPUTextu
     const auto outputHistory = RenderTargetPool::Get(tempDesc);
     RENDER_TARGET_POOL_SET_NAME(outputHistory, "TemporalAA");
 
-    // Get stillness buffers (sized as the history)
-    const auto stillnessDesc = GPUTextureDescription::New2D(output->Width(), output->Height(), PixelFormat::R8_UNorm);
-    auto& stillness = renderContext.Buffers->TemporalAAStillness;
-    bool resetStillness = resetHistory;
-    if (stillness && (stillness->Width() != stillnessDesc.Width || stillness->Height() != stillnessDesc.Height))
+    // Get flicker buffers (sized as the history)
+    const auto flickerDesc = GPUTextureDescription::New2D(output->Width(), output->Height(), PixelFormat::R8G8_UNorm);
+    auto& flicker = renderContext.Buffers->TemporalAAFlicker;
+    bool resetFlicker = resetHistory;
+    if (flicker && (flicker->Width() != flickerDesc.Width || flicker->Height() != flickerDesc.Height))
     {
-        RenderTargetPool::Release(stillness);
-        stillness = nullptr;
+        RenderTargetPool::Release(flicker);
+        flicker = nullptr;
     }
-    if (stillness == nullptr)
+    if (flicker == nullptr)
     {
-        stillness = RenderTargetPool::Get(stillnessDesc);
-        RENDER_TARGET_POOL_SET_NAME(stillness, "TemporalAAStillness");
-        resetStillness = true;
+        flicker = RenderTargetPool::Get(flickerDesc);
+        RENDER_TARGET_POOL_SET_NAME(flicker, "TemporalAAFlicker");
+        resetFlicker = true;
     }
-    if (resetStillness)
-        context->Clear(stillness->View(), Color::Black);
-    const auto outputStillness = RenderTargetPool::Get(stillnessDesc);
-    RENDER_TARGET_POOL_SET_NAME(outputStillness, "TemporalAAStillness");
+    if (resetFlicker)
+        context->Clear(flicker->View(), Color::Black);
+    const auto outputFlicker = RenderTargetPool::Get(flickerDesc);
+    RENDER_TARGET_POOL_SET_NAME(outputFlicker, "TemporalAAFlicker");
 
     // Duplicate the current frame to the history buffer if need to reset the temporal history
     float blendStrength = 1.0f;
@@ -150,11 +150,11 @@ void TAA::Render(const RenderContext& renderContext, GPUTexture* input, GPUTextu
     context->BindSR(1, inputHistory);
     context->BindSR(2, renderContext.Buffers->MotionVectors);
     context->BindSR(3, renderContext.Buffers->DepthBuffer);
-    context->BindSR(4, stillness);
+    context->BindSR(4, flicker);
 
     // Render
     context->SetViewportAndScissors(viewport);
-    GPUTextureView* targets[] = { output->View(), outputStillness->View() };
+    GPUTextureView* targets[] = { output->View(), outputFlicker->View() };
     context->SetRenderTarget(nullptr, ToSpan(targets, ARRAY_COUNT(targets)));
     int qualityLevel;
     switch (Graphics::AAQuality)
@@ -180,8 +180,8 @@ void TAA::Render(const RenderContext& renderContext, GPUTexture* input, GPUTextu
         context->SetRenderTarget(outputHistory->View());
         context->Draw(output);
         renderContext.Buffers->TemporalAA = outputHistory;
-        RenderTargetPool::Release(stillness);
-        stillness = outputStillness;
+        RenderTargetPool::Release(flicker);
+        flicker = outputFlicker;
     }
 
     // Mark TAA jitter as resolved for future drawing
