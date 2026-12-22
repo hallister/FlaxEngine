@@ -235,30 +235,54 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     // Clamp current sample to neighbourhood pixels nearby colors to reduce ghosting artifacts
     float4 historyClipped = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
 #if FLICKER_REDUCTION
-    // Details thinner than a pixel (eg. grass blades, leaves) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
-    // Such pixels start being clipped again and again, while a change in the scene (eg. flash, light, shadow) starts it once or twice, or less often if it repeats (eg. gun fire). Count the starts (x - flicker amount, y - whether the last frame was clipped) and let only pixels with a few recent ones keep most of what clipping cuts off.
+    // Details thinner than a pixel in front of the sky (eg. leaves, twigs) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
+    // Such pixels start being clipped again and again. Count the starts (x - flicker amount) and let pixels with two or more recent ones keep most of what clipping cuts off.
+    // It's only for the edges against the sky, where the contrast is the highest and nothing else changes fast: effects in front of surfaces (eg. bullet hits, sparks) come and go as often and would leave trails.
     // The amounts are whole steps of the 8-bit target
     const float flickerStep = 77.0f / 255.0f; // Added by each start of clipping
-    const float flickerDecay = 5.0f / 255.0f; // Taken off each frame, so starts add up only when they repeat within 15 frames (the jitter sequence is 8 frames long, see RenderView::Prepare)
-    const float flickerThreshold = 0.6f;
+    const float flickerDecay = 1.0f / 255.0f; // Taken off each frame, slow as details that move (eg. leaves in the wind) are clipped at irregular times
+    const float flickerThreshold = 0.31f; // Over a single start, so one change in the scene (eg. flash, light) is clipped
     const float flickerMinCut = 0.1f; // Relative luminance change from which clipping counts
     const float flickerMaxPixels = 0.5f; // Motion (in pixels per frame) up to which flicker is counted, it's reset from twice that
-    const float flickerKeep = 0.8f; // Share of the clipped off part that flickering pixels keep, low enough for what doesn't come back to fade out quickly
-    const float flickerMaxRatio = 8.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it, none from twice that: bright flashes are always clipped
+    const float flickerKeep = 0.9f; // Share of the clipped off part that flickering pixels keep
+    const float flickerMaxRatio = 64.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it (bright clouds behind dark leaves), none from twice that
+    const float flickerEdgeFrames = 12.0f; // Frames for which a pixel still counts as an edge against the sky, more than the 8 of the jitter sequence (see RenderView::Prepare) as some of them see only one side of it
     float2 flickerPrev = SAMPLE_RT(FlickerHistory, input.TexCoord - velocityDepth.xy).xy;
+
+    // The second channel packs whether the last frame was clipped (16) and how many frames are left as an edge against the sky (0-15)
+    float flickerPacked = floor(flickerPrev.y * 255.0f + 0.5f);
+    float wasClipped = step(16.0f, flickerPacked);
+    float edgeFrames = max(flickerPacked - wasClipped * 16.0f - 1.0f, 0.0f);
+    float depthMin = 1.0f, depthMax = 0.0f;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float depth = SAMPLE_RT_DEPTH(Depth, input.TexCoord + ScreenSizeInv * float2(x, y));
+            depthMin = min(depthMin, depth);
+            depthMax = max(depthMax, depth);
+        }
+    }
+#if REVERSE_Z
+    bool isSkyEdge = depthMin <= 0.0f && depthMax > 0.0f;
+#else
+    bool isSkyEdge = depthMax >= 1.0f && depthMin < 1.0f;
+#endif
+    edgeFrames = isSkyEdge ? flickerEdgeFrames : edgeFrames;
+
     float historyLum = Luminance(history.rgb);
     float historyClippedLum = Luminance(historyClipped.rgb);
     float lumMax = max(max(historyLum, historyClippedLum), 0.0001f);
     float lumMin = max(min(historyLum, historyClippedLum), 0.0001f);
     float isClipped = lumMax - lumMin > flickerMinCut * lumMax ? 1.0f : 0.0f;
-    float clipStarted = isClipped * (1.0f - step(0.5f, flickerPrev.y));
-    float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels);
+    float clipStarted = isClipped * (1.0f - wasClipped);
+    float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels) * step(0.5f, edgeFrames);
     flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay) * flickerStill;
-    flicker.y = isClipped;
+    flicker.y = (isClipped * 16.0f + edgeFrames) / 255.0f;
 #if DEBUG_FLICKER
     return flicker.xxxx;
 #endif
-    float flickerAmount = step(flickerThreshold, flickerPrev.x) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
+    float flickerAmount = step(flickerThreshold, flickerPrev.x) * step(0.5f, edgeFrames) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
     history = lerp(historyClipped, history, flickerKeep * flickerAmount);
 #else
     history = historyClipped;
