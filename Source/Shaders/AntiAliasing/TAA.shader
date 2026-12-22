@@ -243,14 +243,17 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     const float flickerDecay = 1.0f / 255.0f; // Taken off each frame, slow as details that move (eg. leaves in the wind) are clipped at irregular times
     const float flickerThreshold = 0.31f; // Over a single start, so one change in the scene (eg. flash, light) is clipped
     const float flickerMinCut = 0.1f; // Relative luminance change from which clipping counts
-    const float flickerMaxPixels = 8.0f; // Motion (in pixels per frame) up to which flicker is counted, it's reset from twice that. High enough for walking past trees
+    const float flickerMaxPixels = 0.5f; // Motion (in pixels per frame) up to which flickering pixels keep what clipping cuts off, none from twice that as it would leave trails
+    const float flickerMovingFrames = 7.0f; // Frames for which a pixel still counts as moving, so what moved away from it is clipped first
     const float flickerKeep = 0.9f; // Share of the clipped off part that flickering pixels keep
     const float flickerMaxRatio = 64.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it (bright clouds behind dark leaves), none from twice that
     const float flickerEdgeFrames = 12.0f; // Frames for which a pixel still counts as an edge against the sky, more than the 8 of the jitter sequence (see RenderView::Prepare) as some of them see only one side of it
     float2 flickerPrev = SAMPLE_RT(FlickerHistory, input.TexCoord - velocityDepth.xy).xy;
 
-    // The second channel packs whether the last frame was clipped (16) and how many frames are left as an edge against the sky (0-15)
+    // The second channel packs how many frames are left as moving (0-7, times 32), whether the last frame was clipped (16) and how many frames are left as an edge against the sky (0-15)
     float flickerPacked = floor(flickerPrev.y * 255.0f + 0.5f);
+    float movingFrames = floor(flickerPacked / 32.0f);
+    flickerPacked -= movingFrames * 32.0f;
     float wasClipped = step(16.0f, flickerPacked);
     float edgeFrames = max(flickerPacked - wasClipped * 16.0f - 1.0f, 0.0f);
     float depthMin = 1.0f, depthMax = 0.0f;
@@ -276,15 +279,16 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     float lumMin = max(min(historyLum, historyClippedLum), 0.0001f);
     float isClipped = lumMax - lumMin > flickerMinCut * lumMax ? 1.0f : 0.0f;
     float clipStarted = isClipped * (1.0f - wasClipped);
-    float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels) * step(0.5f, edgeFrames);
-    flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay) * flickerStill;
-    flicker.y = (isClipped * 16.0f + edgeFrames) / 255.0f;
+    float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels);
+    movingFrames = flickerStill > 0.0f ? max(movingFrames - 1.0f, 0.0f) : flickerMovingFrames;
+    flickerStill *= step(movingFrames, 0.5f);
+    flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay) * step(0.5f, edgeFrames);
+    flicker.y = (movingFrames * 32.0f + isClipped * 16.0f + edgeFrames) / 255.0f;
 #if DEBUG_FLICKER
     return flicker.xxxx;
 #endif
     float flickerAmount = step(flickerThreshold, flickerPrev.x) * step(0.5f, edgeFrames) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
-    history = lerp(historyClipped, history, flickerKeep * flickerAmount);
-    flickerAmount *= flickerStill;
+    history = lerp(historyClipped, history, flickerKeep * flickerAmount * flickerStill);
 #else
     history = historyClipped;
 #endif
@@ -326,7 +330,8 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     float disocclusion = saturate((velocityDiff / velocityLength - disocclusionRatio) * disocclusionRatioScale);
     disocclusion *= saturate(velocityDiff - disocclusionMinPixels);
 #if FLICKER_REDUCTION
-    // Leaves that move in front of the still sky differ in motion from the gaps between them, which would reject the history of flickering pixels each time the jitter moves them from one to the other
+    // Leaves that move in front of the still sky differ in motion from the gaps between them, which would reject the history of flickering pixels each time the jitter moves them from one to the other.
+    // It's still clipped, so it can't leave long trails
     disocclusion *= 1.0f - flickerAmount;
 #endif
 #if DEBUG_DISOCCLUSION
