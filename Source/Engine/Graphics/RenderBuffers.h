@@ -133,6 +133,11 @@ public:
     GPUTexture* TemporalAA = nullptr;
     uint64 LastFrameTemporalAA = 0;
 
+    // Helper target for the temporal AA with how long each pixel has held still (0 - moving, 1 - still for the whole jitter sequence).
+    // Should be released if not used for a few frames.
+    GPUTexture* TemporalAAStillness = nullptr;
+    uint64 LastFrameTemporalAAStillness = 0;
+
     // Maps the custom buffer type into the object that holds the state.
     Array<CustomBuffer*, HeapAllocation> CustomBuffers;
 

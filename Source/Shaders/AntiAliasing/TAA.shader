@@ -10,12 +10,14 @@
 #define UNJITTER_VELOCITY_DEPTH 0
 #define MINMAX_3X3 1
 #define DISOCCLUSION_REJECTION 1
+#define STILL_HISTORY_CLIPPING 1
 //#define MINMAX_3X3_ROUNDED 1
 //#define MINMAX_4TAP_VARYING 1
 #define DEBUG_LUMINANCE_DIFF 0
 #define DEBUG_MOTION 0
 #define DEBUG_VELOCITY_REJECTION 0
 #define DEBUG_DISOCCLUSION 0
+#define DEBUG_STILLNESS 0
 
 #define NO_GBUFFER_SAMPLING
 #define NEED_DEPTH_VELOCITY (MINMAX_4TAP_VARYING)
@@ -45,6 +47,7 @@ Texture2D Input : register(t0);
 Texture2D InputHistory : register(t1);
 Texture2D MotionVectors : register(t2);
 Texture2D Depth : register(t3);
+Texture2D StillnessHistory : register(t4);
 
 // Samples nearby pixels and returns (uv, raw depth) of the closest one to camera.
 float3 FindClosestDepth3x3(float2 uv)
@@ -155,10 +158,20 @@ META_PS(true, FEATURE_LEVEL_ES2)
 META_PERMUTATION_1(QUALITY=0)
 META_PERMUTATION_1(QUALITY=1)
 META_PERMUTATION_1(QUALITY=2)
-float4 PS(Quad_VS2PS input) : SV_Target0
+float4 PS(Quad_VS2PS input, out float stillness : SV_Target1) : SV_Target0
 {
     // Sample velocity and depth
     VelocityDepth velocityDepth = SampleVelocityDepth(input.TexCoord);
+
+    // Count for how long this pixel and its surroundings have held still (0 - moving, 1 - still for the whole jitter sequence)
+    const float stillFrames = 8.0f; // Has to match the length of the jitter sequence (see RenderView::Prepare)
+    const float stillMaxPixels = 0.5f; // Motion (in pixels per frame) up to which a pixel is still, it's moving from twice that
+    float stillMotion = length(velocityDepth.xy / ScreenSizeInv);
+    float still = saturate(2.0f - stillMotion / stillMaxPixels);
+    stillness = saturate(SAMPLE_RT(StillnessHistory, input.TexCoord - velocityDepth.xy).r + 1.0f / stillFrames) * still;
+#if DEBUG_STILLNESS
+    return stillness.xxxx;
+#endif
 
     // Sample image and history
 #if UNJITTER_INPUT
@@ -228,7 +241,15 @@ float4 PS(Quad_VS2PS input) : SV_Target0
     current = clamp(current, 0, HDR_CLAMP_MAX);
 
     // Clamp current sample to neighbourhood pixels nearby colors to reduce ghosting artifacts
-    history = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
+    float4 historyClipped = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
+#if STILL_HISTORY_CLIPPING
+    // Details thinner than a pixel (eg. grass blades, leaves) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
+    // Pixels that held still for the whole sequence keep most of what clipping cuts off. What doesn't come back in the next frames still fades out quickly.
+    const float stillClippingKeep = 0.8f;
+    history = lerp(historyClipped, history, stillClippingKeep * step(0.999f, stillness));
+#else
+    history = historyClipped;
+#endif
     //history = clamp(history, cMin, cMax);
 
     // Calculate history weight from unbiased luminance diff
