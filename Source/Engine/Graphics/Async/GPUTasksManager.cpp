@@ -11,13 +11,13 @@ bool GPUTask::Execute(GPUTasksContext* context)
 {
     // The task can be canceled from another thread after RequestWork picked it as queued (eg. a texture upload canceled by streaming or content unload), so take it atomically
     if (Platform::InterlockedCompareExchange((int64 volatile*)&_state, (int64)TaskState::Running, (int64)TaskState::Queued) != (int64)TaskState::Queued)
-        return false;
+        return true;
     ASSERT(_context == nullptr);
     if (IsCancelRequested())
     {
         // Cancel was requested before the task started: skip it (the canceling thread ends it)
         SetState(TaskState::Canceled);
-        return false;
+        return true;
     }
 
     // Perform an operation
@@ -46,7 +46,7 @@ bool GPUTask::Execute(GPUTasksContext* context)
             Sync();
         }
     }
-    return true;
+    return false;
 }
 
 String GPUTask::ToString() const
@@ -60,12 +60,12 @@ void GPUTask::Enqueue()
     GPUDevice::Instance->GetTasksManager()->_tasks.Add(this);
 }
 
-void GPUTask::OnEnd()
+void GPUTask::OnDeleteObject()
 {
-    // While the tasks manager lists the task it ends the task when it drops it (see GPUTasksManager::Unlist)
+    // While the tasks manager lists the task it reads the task, so the manager deletes it when it drops it (see GPUTasksManager::Unlist)
     if (Platform::InterlockedCompareExchange(&_listed, 2, 1) == 1)
         return;
-    Task::OnEnd();
+    Task::OnDeleteObject();
 }
 
 void GPUTask::OnCancel()
@@ -109,7 +109,7 @@ void GPUTasksManager::Dispose()
     // Cancel all performed tasks (that are waiting for sync)
     SAFE_DELETE(_executor);
 
-    // Cleanup (unlist the tasks first: one that ended while listed is ended now, the others end when canceled)
+    // Cleanup (the tasks are no longer listed: a task whose deletion came due is deleted, the others are canceled)
     for (GPUTask* task : _buffers[0])
         Unlist(task);
     for (GPUTask* task : _buffers[1])
@@ -131,9 +131,9 @@ void GPUTasksManager::Dispose()
 
 void GPUTasksManager::Unlist(GPUTask* task)
 {
-    // A task that ended while listed is ended (deleted) now that nothing lists it
+    // A task whose deletion came due while listed is deleted now that nothing lists it
     if (Platform::InterlockedExchange(&task->_listed, 0) == 2)
-        task->Task::OnEnd();
+        task->DeleteObject();
 }
 
 void GPUTasksManager::FrameBegin()

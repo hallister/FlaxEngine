@@ -788,7 +788,7 @@ namespace FlaxEditor.Surface.Archetypes
                     NodeElementArchetype.Factory.Input(0, "Pose Index", true, typeof(int), 1, 0),
                     NodeElementArchetype.Factory.Input(1, "Blend Duration", true, typeof(float), 2, 1),
                     NodeElementArchetype.Factory.Text(0, Surface.Constants.LayoutOffsetY * 2, "Mode:"),
-                    NodeElementArchetype.Factory.ComboBox(40, Surface.Constants.LayoutOffsetY * 2, 100, 3, typeof(AlphaBlendMode)),
+                    NodeElementArchetype.Factory.ComboBox(40, Surface.Constants.LayoutOffsetY * 2, 120, 3, typeof(AlphaBlendMode)),
                     NodeElementArchetype.Factory.Input(3, "Blend Scale", true, typeof(float), BlendPose.BlendScaleBoxId, 5),
                     NodeElementArchetype.Factory.Input(4, "Blend Mask", true, typeof(SkeletonMask), BlendPose.BlendMaskBoxId),
                     NodeElementArchetype.Factory.Asset(125, Surface.Constants.LayoutOffsetY * 5, 4, typeof(SkeletonMask)),

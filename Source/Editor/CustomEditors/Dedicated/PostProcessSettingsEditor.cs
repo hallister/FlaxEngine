@@ -24,7 +24,7 @@ namespace FlaxEditor.CustomEditors.Dedicated
         protected override List<ItemInfo> GetItemsForType(ScriptType type)
         {
             // Show structure properties
-            return GetItemsForType(type, true, true);
+            return GetItemsForType(this, type, true, true);
         }
 
         /// <inheritdoc />
@@ -37,7 +37,7 @@ namespace FlaxEditor.CustomEditors.Dedicated
                 return;
             }
 
-            EvaluateVisibleIf(itemLayout, item, GetLabelIndex(itemLayout, item));
+            EvaluatePropertyExtensions(itemLayout, item, GetLabelIndex(itemLayout, item));
 
             // Add labels with a check box
             var label = new CheckablePropertyNameLabel(item.DisplayName);
