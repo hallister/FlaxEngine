@@ -80,6 +80,8 @@ GPUBufferView* GPUBufferVulkan::View() const
 
 void* GPUBufferVulkan::Map(GPUResourceMapMode mode)
 {
+    if (_desc.Usage == GPUResourceUsage::Default)
+        return nullptr; // In GPU-only memory: GPUBuffer::SetData uploads with the context or a GPU task
     void* mapped = nullptr;
     const VkResult result = vmaMapMemory(_device->Allocator, _allocation, (void**)&mapped);
     LOG_VULKAN_RESULT(result);

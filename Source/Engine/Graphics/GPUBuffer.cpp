@@ -459,21 +459,20 @@ void GPUBuffer::SetData(const void* data, uint32 size)
         return;
     }
 
-    // Default and Dynamic buffers can be in GPU memory that the CPU cannot map (eg. DirectX 12)
-    const bool gpuMemory = _desc.Usage == GPUResourceUsage::Default || _desc.Usage == GPUResourceUsage::Dynamic;
-    if (gpuMemory && GPUDevice::Instance->IsRendering())
-    {
-        // Upload using the context (will use internal staging buffer inside command buffer)
-        RenderContext::GPULocker.Lock();
-        GPUDevice::Instance->GetMainContext()->UpdateBuffer(this, data, size);
-        RenderContext::GPULocker.Unlock();
-        return;
-    }
-
-    void* mapped = Map(GPUResourceMapMode::Write);
+    // Default buffers (and Dynamic on some platforms, eg. DirectX 12) are in GPU memory that the CPU cannot map
+    const bool isRendering = GPUDevice::Instance->IsRendering();
+    void* mapped = _desc.Usage == GPUResourceUsage::Default && isRendering ? nullptr : Map(GPUResourceMapMode::Write);
     if (!mapped)
     {
-        if (gpuMemory)
+        const bool gpuMemory = _desc.Usage == GPUResourceUsage::Default || _desc.Usage == GPUResourceUsage::Dynamic;
+        if (gpuMemory && isRendering)
+        {
+            // Upload using the context (will use internal staging buffer inside command buffer)
+            RenderContext::GPULocker.Lock();
+            GPUDevice::Instance->GetMainContext()->UpdateBuffer(this, data, size);
+            RenderContext::GPULocker.Unlock();
+        }
+        else if (gpuMemory)
         {
             // Upload with a GPU task (the data is copied)
             auto task = ::New<GPUUploadBufferTask>(this, 0, Span<byte>((const byte*)data, size), true);
