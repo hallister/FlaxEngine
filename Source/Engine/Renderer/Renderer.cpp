@@ -432,6 +432,7 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
             renderContext.List->Settings.AntiAliasing.Mode == AntialiasingMode::TemporalAntialiasing;
     }
     setup.UseTemporalAAJitter = renderContext.List->Settings.AntiAliasing.Mode == AntialiasingMode::TemporalAntialiasing;
+    setup.TemporalAAJitterSamples = 8;
     setup.UseGlobalSurfaceAtlas = renderContext.View.Mode == ViewMode::GlobalSurfaceAtlas ||
         (EnumHasAnyFlags(renderContext.View.Flags, ViewFlags::Reflections) && renderContext.List->Settings.GlobalIllumination.Reflections == ReflectionsMode::DDGI) ||
         (EnumHasAnyFlags(renderContext.View.Flags, ViewFlags::GI) && renderContext.List->Settings.GlobalIllumination.Mode == GlobalIlluminationMode::DDGI);
