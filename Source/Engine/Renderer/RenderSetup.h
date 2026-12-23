@@ -12,6 +12,7 @@ struct FLAXENGINE_API RenderSetup
     RenderingUpscaleLocation UpscaleLocation = RenderingUpscaleLocation::DuringAntiAliasing;
     float RenderScale = 1.0f;
     float MaterialTextureMipBias = 0.0f;
+    int32 TemporalAAJitterSamples = 8; // Length of the jitter sequence, temporal upscalers use more samples at lower render scales
     bool UseShadows = false;
     bool UseMotionVectors = false;
     bool UseTemporalAAJitter = false;
