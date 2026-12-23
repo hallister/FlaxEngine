@@ -11,6 +11,7 @@
 #define MINMAX_3X3 1
 #define DISOCCLUSION_REJECTION 1
 #define FLICKER_REDUCTION 1
+#define FOLIAGE_WIDE_CLIP (FLICKER_REDUCTION && MINMAX_3X3)
 //#define MINMAX_3X3_ROUNDED 1
 //#define MINMAX_4TAP_VARYING 1
 #define DEBUG_LUMINANCE_DIFF 0
@@ -18,6 +19,7 @@
 #define DEBUG_VELOCITY_REJECTION 0
 #define DEBUG_DISOCCLUSION 0
 #define DEBUG_FLICKER 0
+#define DEBUG_FOLIAGE 0
 
 #define NO_GBUFFER_SAMPLING
 #define NEED_DEPTH_VELOCITY (MINMAX_4TAP_VARYING)
@@ -48,6 +50,14 @@ Texture2D InputHistory : register(t1);
 Texture2D MotionVectors : register(t2);
 Texture2D Depth : register(t3);
 Texture2D FlickerHistory : register(t4);
+Texture2D GBuffer1 : register(t5);
+
+// Checks if there is foliage (or any other subsurface material) at the given pixel. Returns 1 if there is, otherwise 0.
+float IsFoliage(float2 uv)
+{
+    int shadingModel = (int)(SAMPLE_RT(GBuffer1, uv).a * 3.999);
+    return IsSubsurfaceMode(shadingModel) ? 1.0f : 0.0f;
+}
 
 // Samples nearby pixels and returns (uv, raw depth) of the closest one to camera.
 float3 FindClosestDepth3x3(float2 uv)
@@ -288,6 +298,32 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     return flicker.xxxx;
 #endif
     float flickerAmount = step(flickerThreshold, flickerPrev.x) * step(0.5f, edgeFrames) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
+#if FOLIAGE_WIDE_CLIP
+    // Foliage in front of other surfaces (eg. grass blades over the ground) flickers for the same reason. Clip its history to a wider neighbourhood, which contains the blades and the gaps that this frame missed right next to the pixel.
+    // The history stays within the colors around the pixel in this frame, so effects in front of the foliage (eg. bullet hits, sparks) don't leave their own color behind.
+    // Edges against the sky are left to the flicker amount above, as leaves are sparse there.
+    float foliage = 0.0f;
+    BRANCH
+    if (flickerStill > 0.0f && edgeFrames < 0.5f)
+    {
+        const float2 wideOffsets[8] = { float2(-2, -2), float2(0, -2), float2(2, -2), float2(-2, 0), float2(2, 0), float2(-2, 2), float2(0, 2), float2(2, 2) };
+        float4 wideMin = cMin, wideMax = cMax;
+        foliage = IsFoliage(input.TexCoord);
+        for (int i = 0; i < 8; i++)
+        {
+            float2 wideUV = uv + ScreenSizeInv * wideOffsets[i];
+            float4 wideColor = SAMPLE_RT_LINEAR(Input, wideUV);
+            wideMin = min(wideMin, wideColor);
+            wideMax = max(wideMax, wideColor);
+            foliage = max(foliage, IsFoliage(wideUV));
+        }
+        float4 historyWide = ClipAAB(wideMin.xyz, wideMax.xyz, clamp(cAvg, wideMin, wideMax), history);
+        historyClipped = lerp(historyClipped, historyWide, foliage * flickerStill);
+    }
+#if DEBUG_FOLIAGE
+    return foliage.xxxx;
+#endif
+#endif
     history = lerp(historyClipped, history, flickerKeep * flickerAmount * flickerStill);
 #else
     history = historyClipped;
