@@ -28,6 +28,12 @@ DECLARE_GBUFFERDATA_ACCESS(GBuffer)
 
 #include "./Flax/Math/Noise.hlsl"
 
+// How much a surface takes part in contact shadows, both as the one shadowed and as the one casting. Subsurface and foliage surfaces fade them out over the upper half of the material opacity.
+float GetContactShadowStrength(int shadingModel, float opacity)
+{
+    return IsSubsurfaceMode(shadingModel) ? saturate(opacity * 2.0f - 1.0f) : 1.0f;
+}
+
 float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 rayStartWS, float3 rayDirWS, float rayLength, float dither = 0.5f)
 {
     uint2 depthSize;
@@ -71,7 +77,14 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
         float surfaceThickness = 0.035f + rayDepth * rayLength;
         float depthTestHardness = max(0.005f, pixelWorldSize); // Soften the depth test with distance, as the depth buffer gets less precise there
         float lightAmount = saturate((rayDepth - sceneDepth) / depthTestHardness) * saturate((sceneDepth + surfaceThickness - rayDepth) / depthTestHardness);
-        lightAmountMax = max(lightAmountMax, lightAmount);
+        BRANCH
+        if (lightAmount > lightAmountMax)
+        {
+            // Skip surfaces that cast no contact shadows (eg. thin grass blades and leaves)
+            int casterShadingModel = (int)(SAMPLE_RT(GBuffer1, rayUV).a * 3.999);
+            lightAmount *= GetContactShadowStrength(casterShadingModel, SampleGBufferCustomData(rayUV).a);
+            lightAmountMax = max(lightAmountMax, lightAmount);
+        }
         ray += rayStep;
     }
 
@@ -81,7 +94,7 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
 // Calculates how much of the light gets past the screen-space contact shadows. On subsurface materials (eg. foliage) they fade out over the upper half of the opacity as the light goes through thin surfaces, so masses of them (eg. grass) can be drawn without hard contact shadows. The lower half is left out, as opacity controls the shadow on the light passing through the surface too (see CalculateSubsurfaceOcclusion)
 float GetContactShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 lightDirection, float dither)
 {
-    float strength = IsSubsurfaceMode(gBuffer.ShadingModel) ? saturate(gBuffer.CustomData.a * 2.0f - 1.0f) : 1.0f;
+    float strength = GetContactShadowStrength(gBuffer.ShadingModel, gBuffer.CustomData.a);
     BRANCH
     if (strength < 0.01f) // Half opacity is slightly above 0.5 in 8-bit GBuffer
         return 1.0f;
