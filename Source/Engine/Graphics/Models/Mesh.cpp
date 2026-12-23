@@ -241,6 +241,7 @@ void Mesh::Draw(const RenderContext& renderContext, MaterialBase* material, cons
     drawCall.ObjectRadius = (float)_sphere.Radius * drawCall.World.GetScaleVector().GetAbsolute().MaxValue();
     drawCall.Surface.GeometrySize = _box.GetSize();
     drawCall.Surface.PrevWorld = world;
+    drawCall.Surface.PrevWorld.SetTranslation(world.GetTranslation() + Float3(renderContext.View.Origin - renderContext.View.PrevOrigin)); // Previous frame transform is relative to the previous view origin
     drawCall.PerInstanceRandom = perInstanceRandom;
     drawCall.StencilValue = stencilValue;
 #if GPU_ENABLE_DEVELOPMENT
@@ -275,6 +276,7 @@ void Mesh::Draw(const RenderContextBatch& renderContextBatch, MaterialBase* mate
     drawCall.ObjectRadius = (float)_sphere.Radius * drawCall.World.GetScaleVector().GetAbsolute().MaxValue();
     drawCall.Surface.GeometrySize = _box.GetSize();
     drawCall.Surface.PrevWorld = world;
+    drawCall.Surface.PrevWorld.SetTranslation(world.GetTranslation() + Float3(renderContextBatch.GetMainContext().View.Origin - renderContextBatch.GetMainContext().View.PrevOrigin)); // Previous frame transform is relative to the previous view origin
     drawCall.PerInstanceRandom = perInstanceRandom;
     drawCall.StencilValue = stencilValue;
     const RenderContext& renderContext = renderContextBatch.GetMainContext();
