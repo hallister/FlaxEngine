@@ -15,6 +15,7 @@
 #include "Engine/Renderer/Renderer.h"
 #include "Engine/Render2D/Render2D.h"
 #include "Engine/Engine/Engine.h"
+#include "Engine/Engine/Time.h"
 #include "Engine/Profiler/Profiler.h"
 #include "Engine/Renderer/RenderList.h"
 #include "Engine/Renderer/Culling/IOcclusionCulling.h"
@@ -443,6 +444,8 @@ void SceneRenderTask::OnEnd(GPUContext* context)
     View.PrevView = View.View;
     View.PrevProjection = View.Projection;
     View.PrevViewProjection = View.ViewProjection();
+    View.PrevTime = Time::Draw.UnscaledTime.GetTotalSeconds();
+    View.PrevScaledTime = Time::Draw.Time.GetTotalSeconds();
 
     // Remove jitter from the projection (in case it's unmodified by gameplay eg. due to missing camera)
     View.Projection = View.NonJitteredProjection;

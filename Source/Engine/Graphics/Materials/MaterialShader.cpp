@@ -42,6 +42,10 @@ GPU_CB_STRUCT(MaterialShaderDataPerView {
     float TestValue;
     float ScaledTimeParam;
     Float4 ForegroundInfo;
+    float PrevTimeParam;
+    float PrevScaledTimeParam;
+    float MotionVectorsPass;
+    float ViewPadding1;
     });
 
 IMaterial::BindParameters::BindParameters(::GPUContext* context, const ::RenderContext& renderContext)
@@ -101,6 +105,12 @@ void IMaterial::BindParameters::BindViewData()
         const uint32 mask = view.ForegroundLayersMask.Mask;
         cb.ForegroundInfo = Float4(*(const float*)&mask, view.Near, projection.M33 + projection.M43 * invDepth, projection.M43 * (1.0f - view.Near * invDepth));
     }
+
+    // Motion vectors: materials evaluate the vertex position offset also at the previous frame time
+    cb.PrevTimeParam = view.PrevTime;
+    cb.PrevScaledTimeParam = view.PrevScaledTime;
+    cb.MotionVectorsPass = view.Pass == DrawPass::MotionVectors ? 1.0f : 0.0f;
+    cb.ViewPadding1 = 0.0f;
 
     // Update constants
     GPUContext->UpdateCB(PerViewConstants, &cb);

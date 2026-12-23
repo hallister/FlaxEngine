@@ -177,7 +177,7 @@ cbuffer ViewData : register(b1)
     float3 ViewPos;
     float ViewFar;
     float3 ViewDir;
-    float TimeParam;
+    float ViewTimeParam;
     float4 ViewInfo;
     float4 ScreenSize;
     float4 TemporalAAJitter;
@@ -186,9 +186,17 @@ cbuffer ViewData : register(b1)
     float MaterialTextureMipBias;
     float ViewPadding0;
     float TestValue;
-    float ScaledTimeParam;
+    float ViewScaledTimeParam;
     float4 ForegroundInfo; // x: foreground layers mask (as uint), y: near plane, zw: clip-space depth squeeze (z = w * ForegroundInfo.z + ForegroundInfo.w)
+    float PrevViewTimeParam;
+    float PrevViewScaledTimeParam;
+    float MotionVectorsPass; // 1 when drawing the motion vectors, otherwise 0
+    float ViewPadding1;
 };
+
+// Time used by the materials (unscaled and scaled). Not a constant so a material can be evaluated at the previous frame time (for motion vectors)
+static float TimeParam = ViewTimeParam;
+static float ScaledTimeParam = ViewScaledTimeParam;
 #endif
 
 #if USE_PER_VIEW_CONSTANTS
