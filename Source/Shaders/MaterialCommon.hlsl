@@ -213,9 +213,12 @@ float4 ApplyForegroundDepth(float4 position, ObjectData object)
 #if USE_PER_DRAW_CONSTANTS
 cbuffer DrawData : register(b2)
 {
-    // Added to the drawn objects' translations (now and last frame): an external objects buffer's origin from the view's (see BatchedDrawCall::ObjectsOrigin), otherwise zero
+    // Added to the drawn objects' translations: an external objects buffer's origin from the view's (see BatchedDrawCall::ObjectsOrigin), otherwise zero
     float3 DrawObjectsOffset;
     uint DrawObjectIndex;
+    // The same for the previous frame's translations, from the view's previous origin
+    float3 PrevDrawObjectsOffset;
+    float DrawPadding0;
 };
 
 // Loads the object data, moved by the draw's objects offset
@@ -223,7 +226,7 @@ ObjectData LoadDrawObject(Buffer<float4> objectsBuffer, uint objectIndex)
 {
     ObjectData object = LoadObject(objectsBuffer, objectIndex);
     object.WorldMatrix[3].xyz += DrawObjectsOffset;
-    object.PrevWorldMatrix[3].xyz += DrawObjectsOffset;
+    object.PrevWorldMatrix[3].xyz += PrevDrawObjectsOffset;
     return object;
 }
 #endif

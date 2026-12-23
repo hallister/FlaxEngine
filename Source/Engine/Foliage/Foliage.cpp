@@ -138,6 +138,7 @@ void Foliage::DrawInstance(DrawContext& context, FoliageInstance& instance, int3
 {
     const auto& drawCalls = drawCallsLists[lod];
     const auto* drawCallsPtr = drawCalls.Get();
+    const Float3 prevOriginOffset = context.ViewOrigin - context.RenderContext.View.PrevOrigin;
     for (int32 i = 0; i < drawCalls.Count(); i++)
     {
         auto& drawCall = drawCallsPtr[i];
@@ -167,7 +168,12 @@ void Foliage::DrawInstance(DrawContext& context, FoliageInstance& instance, int3
             Matrix::Transformation(transform.Scale, transform.Orientation, translation, instance.CachedDrawWorld);
             instance.CachedDrawWorldValid = true;
         }
-        instanceData.Store(instance.CachedDrawWorld, instance.CachedDrawWorld, instance.LightmapUVsArea, drawCall.Surface.GeometrySize, instance.Random, worldDeterminantSign, (int8)(lodDitherFactor * 127), 0, 0, drawCall.StencilValue);
+
+        // Foliage doesn't move but the view origin can (previous frame transform is relative to the previous origin)
+        Matrix prevWorld = instance.CachedDrawWorld;
+        prevWorld.SetTranslation(prevWorld.GetTranslation() + prevOriginOffset);
+
+        instanceData.Store(instance.CachedDrawWorld, prevWorld, instance.LightmapUVsArea, drawCall.Surface.GeometrySize, instance.Random, worldDeterminantSign, (int8)(lodDitherFactor * 127), 0, 0, drawCall.StencilValue);
     }
 }
 
@@ -365,8 +371,9 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, Mesh::D
                 const Float3 translation = transform.Translation - context.ViewOrigin;
                 Matrix::Transformation(transform.Scale, transform.Orientation, translation, world);
 
-                // Disable motion blur
+                // Disable motion blur (previous frame transform is relative to the previous view origin)
                 instance.DrawState.PrevWorld = world;
+                instance.DrawState.PrevWorld.SetTranslation(translation + Float3(context.ViewOrigin - context.RenderContext.View.PrevOrigin));
 
                 // Draw model
                 draw.Lightmap = _scene->LightmapsData.GetReadyLightmap(instance.LightmapTextureIndex);
