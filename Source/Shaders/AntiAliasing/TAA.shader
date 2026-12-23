@@ -11,7 +11,6 @@
 #define MINMAX_3X3 1
 #define DISOCCLUSION_REJECTION 1
 #define FLICKER_REDUCTION 1
-#define FOLIAGE_WIDE_CLIP (FLICKER_REDUCTION && MINMAX_3X3)
 //#define MINMAX_3X3_ROUNDED 1
 //#define MINMAX_4TAP_VARYING 1
 #define DEBUG_LUMINANCE_DIFF 0
@@ -19,7 +18,6 @@
 #define DEBUG_VELOCITY_REJECTION 0
 #define DEBUG_DISOCCLUSION 0
 #define DEBUG_FLICKER 0
-#define DEBUG_FOLIAGE 0
 
 #define NO_GBUFFER_SAMPLING
 #define NEED_DEPTH_VELOCITY (MINMAX_4TAP_VARYING)
@@ -50,14 +48,6 @@ Texture2D InputHistory : register(t1);
 Texture2D MotionVectors : register(t2);
 Texture2D Depth : register(t3);
 Texture2D FlickerHistory : register(t4);
-Texture2D GBuffer1 : register(t5);
-
-// Checks if there is foliage (or any other subsurface material) at the given pixel. Returns 1 if there is, otherwise 0.
-float IsFoliage(float2 uv)
-{
-    int shadingModel = (int)(SAMPLE_RT(GBuffer1, uv).a * 3.999);
-    return IsSubsurfaceMode(shadingModel) ? 1.0f : 0.0f;
-}
 
 // Samples nearby pixels and returns (uv, raw depth) of the closest one to camera.
 float3 FindClosestDepth3x3(float2 uv)
@@ -245,9 +235,9 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     // Clamp current sample to neighbourhood pixels nearby colors to reduce ghosting artifacts
     float4 historyClipped = ClipAAB(cMin.xyz, cMax.xyz, clamp(cAvg, cMin, cMax), history);
 #if FLICKER_REDUCTION
-    // Details thinner than a pixel in front of the sky (eg. leaves, twigs) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
+    // Details thinner than a pixel (eg. leaves, grass blades, glints on wet ground) are missed by some of the jittered frames, whose neighbourhood then doesn't contain them: clipping would drop them from the history and they would flicker with the jitter sequence.
     // Such pixels start being clipped again and again. Count the starts (x - flicker amount) and let pixels with two or more recent ones keep most of what clipping cuts off.
-    // It's only for the edges against the sky, where the contrast is the highest and nothing else changes fast: effects in front of surfaces (eg. bullet hits, sparks) come and go as often and would leave trails.
+    // Edges against the sky have the highest contrast and nothing else changes fast there. Effects in front of other surfaces (eg. bullet hits, sparks) come and go as often as flickering details do and would leave trails, so there the kept part is limited to low contrasts.
     // The amounts are whole steps of the 8-bit target
     const float flickerStep = 77.0f / 255.0f; // Added by each start of clipping
     const float flickerDecay = 1.0f / 255.0f; // Taken off each frame, slow as details that move (eg. leaves in the wind) are clipped at irregular times
@@ -257,6 +247,7 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     const float flickerMovingFrames = 7.0f; // Frames for which a pixel still counts as moving, so what moved away from it is clipped first
     const float flickerKeep = 0.9f; // Share of the clipped off part that flickering pixels keep
     const float flickerMaxRatio = 64.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it (bright clouds behind dark leaves), none from twice that
+    const float flickerMaxRatioSurface = 4.0f; // The same for pixels that aren't at an edge against the sky
     const float flickerEdgeFrames = 12.0f; // Frames for which a pixel still counts as an edge against the sky, more than the 8 of the jitter sequence (see RenderView::Prepare) as some of them see only one side of it
     float2 flickerPrev = SAMPLE_RT(FlickerHistory, input.TexCoord - velocityDepth.xy).xy;
 
@@ -292,38 +283,13 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels);
     movingFrames = flickerStill > 0.0f ? max(movingFrames - 1.0f, 0.0f) : flickerMovingFrames;
     flickerStill *= step(movingFrames, 0.5f);
-    flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay) * step(0.5f, edgeFrames);
+    flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay);
     flicker.y = (movingFrames * 32.0f + isClipped * 16.0f + edgeFrames) / 255.0f;
 #if DEBUG_FLICKER
     return flicker.xxxx;
 #endif
-    float flickerAmount = step(flickerThreshold, flickerPrev.x) * step(0.5f, edgeFrames) * saturate(2.0f - lumMax / (lumMin * flickerMaxRatio));
-#if FOLIAGE_WIDE_CLIP
-    // Foliage in front of other surfaces (eg. grass blades over the ground) flickers for the same reason. Clip its history to a wider neighbourhood, which contains the blades and the gaps that this frame missed right next to the pixel.
-    // The history stays within the colors around the pixel in this frame, so effects in front of the foliage (eg. bullet hits, sparks) don't leave their own color behind.
-    // Edges against the sky are left to the flicker amount above, as leaves are sparse there.
-    float foliage = 0.0f;
-    BRANCH
-    if (flickerStill > 0.0f && edgeFrames < 0.5f)
-    {
-        const float2 wideOffsets[8] = { float2(-2, -2), float2(0, -2), float2(2, -2), float2(-2, 0), float2(2, 0), float2(-2, 2), float2(0, 2), float2(2, 2) };
-        float4 wideMin = cMin, wideMax = cMax;
-        foliage = IsFoliage(input.TexCoord);
-        for (int i = 0; i < 8; i++)
-        {
-            float2 wideUV = uv + ScreenSizeInv * wideOffsets[i];
-            float4 wideColor = SAMPLE_RT_LINEAR(Input, wideUV);
-            wideMin = min(wideMin, wideColor);
-            wideMax = max(wideMax, wideColor);
-            foliage = max(foliage, IsFoliage(wideUV));
-        }
-        float4 historyWide = ClipAAB(wideMin.xyz, wideMax.xyz, clamp(cAvg, wideMin, wideMax), history);
-        historyClipped = lerp(historyClipped, historyWide, foliage * flickerStill);
-    }
-#if DEBUG_FOLIAGE
-    return foliage.xxxx;
-#endif
-#endif
+    float isEdge = step(0.5f, edgeFrames);
+    float flickerAmount = step(flickerThreshold, flickerPrev.x) * saturate(2.0f - lumMax / (lumMin * lerp(flickerMaxRatioSurface, flickerMaxRatio, isEdge)));
     history = lerp(historyClipped, history, flickerKeep * flickerAmount * flickerStill);
 #else
     history = historyClipped;
@@ -368,12 +334,20 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
 #if FLICKER_REDUCTION
     // Leaves that move in front of the still sky differ in motion from the gaps between them, which would reject the history of flickering pixels each time the jitter moves them from one to the other.
     // It's still clipped, so it can't leave long trails
-    disocclusion *= 1.0f - flickerAmount;
+    disocclusion *= 1.0f - flickerAmount * isEdge;
 #endif
 #if DEBUG_DISOCCLUSION
     return disocclusion.xxxx;
 #endif
     historyBlend = lerp(historyBlend, 0.0f, disocclusion);
+#endif
+
+#if FLICKER_REDUCTION
+    // A detail much brighter than what's around it (eg. glint on wet ground) flashes in the frames that hit it, even at a low blend. Weight both sides by their inverse luminance at flickering pixels, relative to the darker history so it doesn't depend on the exposure.
+    float currentWeight = (1.0f - historyBlend) / (lumMin + Luminance(current.rgb));
+    float historyWeight = historyBlend / (lumMin + Luminance(history.rgb));
+    float historyBlendWeighted = historyWeight / max(currentWeight + historyWeight, 0.000001f);
+    historyBlend = lerp(historyBlend, historyBlendWeighted, flickerAmount * flickerStill * (1.0f - isEdge));
 #endif
 
     // Blend current frame with history

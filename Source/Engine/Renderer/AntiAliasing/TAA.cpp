@@ -151,7 +151,6 @@ void TAA::Render(const RenderContext& renderContext, GPUTexture* input, GPUTextu
     context->BindSR(2, renderContext.Buffers->MotionVectors);
     context->BindSR(3, renderContext.Buffers->DepthBuffer);
     context->BindSR(4, flicker);
-    context->BindSR(5, renderContext.Buffers->GBuffer1);
 
     // Render
     context->SetViewportAndScissors(viewport);
