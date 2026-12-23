@@ -80,7 +80,7 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
         BRANCH
         if (lightAmount > lightAmountMax)
         {
-            // Skip surfaces that cast no contact shadows (eg. thin grass blades and leaves)
+            // Fade out the shadows cast by thin surfaces (eg. grass blades and leaves)
             int casterShadingModel = (int)(SAMPLE_RT(GBuffer1, rayUV).a * 3.999);
             lightAmount *= GetContactShadowStrength(casterShadingModel, SampleGBufferCustomData(rayUV).a);
             lightAmountMax = max(lightAmountMax, lightAmount);
