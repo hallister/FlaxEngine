@@ -92,7 +92,7 @@ namespace FlaxEditor.Surface.Archetypes
             {
                 // Draw dot with outline
                 var style = Style.Current;
-                var icon = Editor.Instance.Icons.VisjectBoxClosed32;
+                var icon = Editor.Instance.Icons.Visject_DotSolid;
                 var size = Height;
                 var rect = new Rectangle(new Float2(size * -0.5f) + Size * 0.5f, new Float2(size));
                 var outline = Color.Black; // Shadow
@@ -612,7 +612,7 @@ namespace FlaxEditor.Surface.Archetypes
             if (_debugPos.X > float.MinValue)
             {
                 // Draw dot with outline
-                var icon = Editor.Instance.Icons.VisjectBoxOpen32;
+                var icon = Editor.Instance.Icons.Visject_Dot;
                 var size = BlendPoint.DefaultSize * _debugScale;
                 var debugPos = BlendSpacePosToBlendPointPos(_debugPos);
                 var debugRect = new Rectangle(debugPos + new Float2(size * -0.5f), new Float2(size));
@@ -724,6 +724,23 @@ namespace FlaxEditor.Surface.Archetypes
             public const int AnimationInputsStartIndex = 10;
 
             /// <summary>
+            /// Gets the animation source as stored in the node (synced or not).
+            /// </summary>
+            private AnimationSources SourceValue
+            {
+                get
+                {
+                    if (Values[4] is AnimationSources asEnum)
+                        return asEnum;
+                    if (Values[4] is int asInt)
+                        return (AnimationSources)asInt;
+                    if (Values[4] is long asLong)
+                        return (AnimationSources)asLong;
+                    return AnimationSources.Default;
+                }
+            }
+
+            /// <summary>
             /// Gets the animation source mode.
             /// </summary>
             internal AnimationSources AnimationSource
@@ -731,7 +748,7 @@ namespace FlaxEditor.Surface.Archetypes
                 get
                 {
                     // Synced sources take their animations as their base source does
-                    var source = (AnimationSources)(int)Values[4];
+                    var source = SourceValue;
                     return source switch
                     {
                         AnimationSources.DefaultSynced => AnimationSources.Default,
@@ -748,7 +765,7 @@ namespace FlaxEditor.Surface.Archetypes
             {
                 get
                 {
-                    var source = (AnimationSources)(int)Values[4];
+                    var source = SourceValue;
                     return source is AnimationSources.DefaultSynced or AnimationSources.InputAnimationsSynced;
                 }
             }

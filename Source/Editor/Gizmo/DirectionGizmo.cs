@@ -111,7 +111,7 @@ internal class DirectionGizmo : ContainerControl
         _spritePositions.EnsureCapacity(6);
 
         var editor = Editor.Instance;
-        _posHandle = editor.Icons.VisjectBoxClosed32;
+        _posHandle = editor.Icons.Visject_DotSolid;
 
         _fontReference = new FontReference(Style.Current.FontSmall);
 
@@ -149,10 +149,26 @@ internal class DirectionGizmo : ContainerControl
             StartMouseCapture(true);
             Cursor = CursorType.Hidden;
 
-            const float sensitivity = 0.125f;
             Float2 delta = Input.MousePositionDelta;
+
+            // Pan the camera
+            if (Input.GetKey(KeyboardKeys.Shift))
+            {
+                _viewport.ViewPosition += (_viewport.ViewTransform.Right * delta.X) + (_viewport.ViewTransform.Down * delta.Y);
+                return;
+            }
+
+            // Zoom the camera
+            if (Input.GetKey(KeyboardKeys.Control))
+            {
+                _viewport.ViewPosition += _viewport.ViewTransform.Backward * delta.Y;
+                return;
+            }
+
+            // Orbit the camera around a point in front of it
+            const float orbitSensitivity = 0.125f;
             delta *= Mathf.DegreesToRadians;
-            delta *= sensitivity;
+            delta *= orbitSensitivity;
 
             const float orbitRadius = 500f;
             Quaternion newOrientation = _viewport.ViewOrientation * Quaternion.RotationYawPitchRoll(delta.X , delta.Y, 0f);
@@ -256,20 +272,18 @@ internal class DirectionGizmo : ContainerControl
         // Normalize by viewport height to keep size independent of FOV and viewport dimensions
         float heightNormalization = _viewport.Height / 720.0f; // 720 = reference height
 
-        // Fix in axes distance no matter FOV/OrthoScale to keep consistent size regardless of zoom level
+        // Make gizmo independent of viewport FOV.
         if (_owner.Viewport.UseOrthographicProjection)
-            heightNormalization /= _owner.Viewport.OrthographicScale * 0.5f;
+            heightNormalization /= _owner.Viewport.OrthographicScale * 0.35f;
         else
         {
-            // This could be some actual math expression, not that hack
             float fov = _owner.Viewport.FieldOfView;
             if (_owner.Viewport.ViewportCamera is Viewport.Cameras.FPSCamera fpsCam)
                 fov += fpsCam.AdditionalZoomFOV;
-            fov /= 60.0f;
-            float scaleAt30 = 0.1f, scaleAt60 = 1.0f, scaleAt120 = 1.5f, scaleAt180 = 3.0f;
-            heightNormalization /= Mathf.Lerp(scaleAt30, scaleAt60, fov);
-            heightNormalization /= Mathf.Lerp(scaleAt60, scaleAt120, Mathf.Saturate(fov - 1));
-            heightNormalization /= Mathf.Lerp(scaleAt60, scaleAt180, Mathf.Saturate(fov - 2));
+
+            float referenceHalfFov = 30.0f * Mathf.DegreesToRadians;
+            float halfFov = fov * 0.5f * Mathf.DegreesToRadians;
+            heightNormalization *= Mathf.Tan(referenceHalfFov) / Mathf.Tan(halfFov);
         }
 
         Float2 xDelta = (xProjected - gizmoCenterScreen) / heightNormalization;

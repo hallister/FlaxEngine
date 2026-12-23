@@ -1,10 +1,10 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
-using System;
 using FlaxEditor.Content;
-using FlaxEditor.GUI.Docking;
+using FlaxEditor.Content.Settings;
 using FlaxEditor.Windows;
 using FlaxEngine;
+using System;
 
 namespace FlaxEditor.Modules
 {
@@ -112,7 +112,7 @@ namespace FlaxEditor.Modules
                 }
 
                 // Find invalid characters
-                if (Utilities.Utils.HasInvalidPathChar(shortName))
+                if (Utilities.EditorUtils.HasInvalidPathChar(shortName))
                 {
                     hint = "Name contains invalid character.";
                     return false;
@@ -196,6 +196,26 @@ namespace FlaxEditor.Modules
         {
             // Use internal call
             return Editor.Internal_CloneAssetFile(dstPath, srcPath, ref dstId);
+        }
+
+        /// <summary>
+        /// Opens game settings asset editor.
+        /// </summary>
+        /// <typeparam name="T">The game settings type (e.g. <see cref="TimeSettings"/>).</typeparam>
+        public EditorWindow OpenSettings<T>() where T : FlaxEditor.Content.Settings.SettingsBase, new()
+        {
+            EditorWindow assetWindow = null;
+
+            var asset = GameSettings.LoadAsset<T>();
+            if (!asset)
+            {
+                GameSettings.Save(new T());
+                asset = GameSettings.LoadAsset<T>();
+            }
+            if (asset)
+                assetWindow = Open(asset);
+
+            return assetWindow;
         }
     }
 }
