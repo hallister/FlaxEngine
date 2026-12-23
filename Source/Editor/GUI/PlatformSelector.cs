@@ -11,6 +11,21 @@ namespace FlaxEditor.GUI
     /// </summary>
     public class PlatformSelector : TilesPanel
     {
+        class Tab : Image
+        {
+            public bool IsSelected = false;
+
+            public override void DrawSelf()
+            {
+                var style = Style.Current;
+
+                base.DrawSelf();
+
+                if (IsSelected)
+                    Render2D.FillRectangle(new Rectangle(0, 0, Width, 3), style.BackgroundSelected * (EnabledInHierarchy ? 1.0f : 0.6f));
+            }
+        }
+
         private struct PlatformData
         {
             public PlatformType PlatformType;
@@ -43,9 +58,10 @@ namespace FlaxEditor.GUI
                     bool isValid = false;
                     for (int i = 0; i < _children.Count; i++)
                     {
-                        if (_children[i] is Image img)
+                        if (_children[i] is Tab img)
                         {
-                            if ((PlatformType)img.Tag == value)
+                            img.IsSelected = (PlatformType)img.Tag == value;
+                            if (img.IsSelected)
                             {
                                 isValid = true;
                                 img.Color = _selectedColor;
@@ -78,26 +94,25 @@ namespace FlaxEditor.GUI
         /// </summary>
         public PlatformSelector()
         {
-            var style = Style.Current;
             var icons = Editor.Instance.Icons;
             var platforms = new[]
             {
-                new PlatformData(PlatformType.Windows, icons.WindowsIcon128, "Windows"),
-                new PlatformData(PlatformType.XboxOne, icons.XBoxOne128, "Xbox One"),
-                new PlatformData(PlatformType.Linux, icons.LinuxIcon128, "Linux"),
-                new PlatformData(PlatformType.PS4, icons.PS4Icon128, "PlayStation 4"),
-                new PlatformData(PlatformType.XboxScarlett, icons.XBoxScarletIcon128, "Xbox Scarlett"),
-                new PlatformData(PlatformType.Android, icons.AndroidIcon128, "Android"),
-                new PlatformData(PlatformType.Switch, icons.SwitchIcon128, "Switch"),
-                new PlatformData(PlatformType.PS5, icons.PS5Icon128, "PlayStation 5"),
-                new PlatformData(PlatformType.Mac, icons.MacOSIcon128, "macOS"),
-                new PlatformData(PlatformType.iOS, icons.IOSIcon128, "iOS"),
-                new PlatformData(PlatformType.Web, icons.Web128, "Web"),
+                new PlatformData(PlatformType.Windows, icons.Platform_Win, "Windows"),
+                new PlatformData(PlatformType.XboxOne, icons.Platform_XboxOne, "Xbox One"),
+                new PlatformData(PlatformType.Linux, icons.Platform_Linux, "Linux"),
+                new PlatformData(PlatformType.PS4, icons.Platform_PS4, "PlayStation 4"),
+                new PlatformData(PlatformType.XboxScarlett, icons.Platform_XboxX, "Xbox Scarlett"),
+                new PlatformData(PlatformType.Android, icons.Platform_Android, "Android"),
+                new PlatformData(PlatformType.Switch, icons.Platform_Switch, "Switch"),
+                new PlatformData(PlatformType.PS5, icons.Platform_PS5, "PlayStation 5"),
+                new PlatformData(PlatformType.Mac, icons.Platform_Mac, "macOS"),
+                new PlatformData(PlatformType.iOS, icons.Platform_AppleIos, "iOS"),
+                new PlatformData(PlatformType.Web, icons.Platform_Web, "Web"),
             };
 
             const float IconSize = 64.0f;
             TileSize = new Float2(IconSize);
-            AutoResize = true;
+            AutoSize = true;
             Offsets = new Margin(0, 0, 0, IconSize);
 
             // Ignoring style on purpose (style would make sense if the icons were white, but they are colored)
@@ -107,7 +122,7 @@ namespace FlaxEditor.GUI
 
             for (int i = 0; i < platforms.Length; i++)
             {
-                var tile = new Image
+                var tile = new Tab
                 {
                     Brush = new SpriteBrush(platforms[i].Icon),
                     MouseOverColor = _mouseOverColor,
@@ -121,8 +136,9 @@ namespace FlaxEditor.GUI
 
             // Select the first platform
             _selected = platforms[0].PlatformType;
-            ((Image)Children[0]).Color = _selectedColor;
-            ((Image)Children[0]).MouseOverColor = _selectedColor;
+            var img = (Tab)Children[0];
+            img.Color = _selectedColor;
+            img.MouseOverColor = _selectedColor;
         }
 
         private void OnTileClicked(Image image, MouseButton mouseButton)
