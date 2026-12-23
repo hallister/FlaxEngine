@@ -248,6 +248,7 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     const float flickerKeep = 0.9f; // Share of the clipped off part that flickering pixels keep
     const float flickerMaxRatio = 64.0f; // Luminance ratio between the history and the clipped one up to which flickering pixels keep it (bright clouds behind dark leaves), none from twice that
     const float flickerMaxRatioSurface = 4.0f; // The same for pixels that aren't at an edge against the sky
+    const float flickerMaxWeightRatio = 8.0f; // Luminance ratio to the history up to which the current frame is weighted down at flickering pixels, so repeated effects much brighter than that (eg. tracers, sparks) stay visible
     const float flickerEdgeFrames = 12.0f; // Frames for which a pixel still counts as an edge against the sky, more than the 8 of the jitter sequence (see RenderView::Prepare) as some of them see only one side of it
     float2 flickerPrev = SAMPLE_RT(FlickerHistory, input.TexCoord - velocityDepth.xy).xy;
 
@@ -283,12 +284,13 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     float flickerStill = saturate(2.0f - length(velocityDepth.xy / ScreenSizeInv) / flickerMaxPixels);
     movingFrames = flickerStill > 0.0f ? max(movingFrames - 1.0f, 0.0f) : flickerMovingFrames;
     flickerStill *= step(movingFrames, 0.5f);
+    float isEdge = step(0.5f, edgeFrames);
+    clipStarted *= max(isEdge, step(0.001f, flickerStill)); // Away from the sky, clipping while moving doesn't tell that a pixel flickers
     flicker.x = saturate(flickerPrev.x + clipStarted * flickerStep - flickerDecay);
     flicker.y = (movingFrames * 32.0f + isClipped * 16.0f + edgeFrames) / 255.0f;
 #if DEBUG_FLICKER
     return flicker.xxxx;
 #endif
-    float isEdge = step(0.5f, edgeFrames);
     float flickerAmount = step(flickerThreshold, flickerPrev.x) * saturate(2.0f - lumMax / (lumMin * lerp(flickerMaxRatioSurface, flickerMaxRatio, isEdge)));
     history = lerp(historyClipped, history, flickerKeep * flickerAmount * flickerStill);
 #else
@@ -333,7 +335,7 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
     disocclusion *= saturate(velocityDiff - disocclusionMinPixels);
 #if FLICKER_REDUCTION
     // Leaves that move in front of the still sky differ in motion from the gaps between them, which would reject the history of flickering pixels each time the jitter moves them from one to the other.
-    // It's still clipped, so it can't leave long trails
+    // It's still clipped, so it can't leave long trails. Only for edges against the sky, others are rejected as usual.
     disocclusion *= 1.0f - flickerAmount * isEdge;
 #endif
 #if DEBUG_DISOCCLUSION
@@ -344,8 +346,10 @@ float4 PS(Quad_VS2PS input, out float2 flicker : SV_Target1) : SV_Target0
 
 #if FLICKER_REDUCTION
     // A detail much brighter than what's around it (eg. glint on wet ground) flashes in the frames that hit it, even at a low blend. Weight both sides by their inverse luminance at flickering pixels, relative to the darker history so it doesn't depend on the exposure.
-    float currentWeight = (1.0f - historyBlend) / (lumMin + Luminance(current.rgb));
-    float historyWeight = historyBlend / (lumMin + Luminance(history.rgb));
+    float historyKeptLum = Luminance(history.rgb);
+    float currentLum = min(Luminance(current.rgb), max(historyKeptLum, lumMin) * flickerMaxWeightRatio);
+    float currentWeight = (1.0f - historyBlend) / (lumMin + currentLum);
+    float historyWeight = historyBlend / (lumMin + historyKeptLum);
     float historyBlendWeighted = historyWeight / max(currentWeight + historyWeight, 0.000001f);
     historyBlend = lerp(historyBlend, historyBlendWeighted, flickerAmount * flickerStill * (1.0f - isEdge));
 #endif
