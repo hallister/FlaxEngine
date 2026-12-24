@@ -577,6 +577,7 @@ GPUDeviceDX12::GPUDeviceDX12(IDXGIFactory4* dxgiFactory, GPUAdapterDX* adapter)
     , _commandQueue(nullptr)
     , _mainContext(nullptr)
     , UploadBuffer(this)
+    , SmallBuffers(this)
     , Heap_CBV_SRV_UAV(this, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4 * 1024, false)
     , Heap_RTV(this, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1 * 1024, false)
     , Heap_DSV(this, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 64, false)
@@ -871,7 +872,8 @@ bool GPUDeviceDX12::Init()
     D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
     allocatorDesc.pDevice = _device;
     allocatorDesc.pAdapter = dxgiAdapter;
-    allocatorDesc.Flags = D3D12MA_RECOMMENDED_ALLOCATOR_FLAGS;
+    // Place small buffers in shared heaps too: each one with its own memory takes around 0.4 ms to create (with stalls up to 20 ms) and 0.2 ms to release. It costs 64 kB per buffer, but the most common small buffers (vertex and index) use SmallBuffersDX12.
+    allocatorDesc.Flags = (D3D12MA::ALLOCATOR_FLAGS)(D3D12MA_RECOMMENDED_ALLOCATOR_FLAGS | D3D12MA::ALLOCATOR_FLAG_DONT_PREFER_SMALL_BUFFERS_COMMITTED);
     allocatorDesc.pAllocationCallbacks = &allocationCallbacks;
     hr = D3D12MA::CreateAllocator(&allocatorDesc, &Allocator);
     LOG_DIRECTX_RESULT_WITH_RETURN(hr, true);
@@ -999,6 +1001,14 @@ void GPUDeviceDX12::DrawBegin()
 
     updateRes2Dispose();
     UploadBuffer.BeginGeneration(Engine::FrameCount);
+}
+
+void GPUDeviceDX12::RenderBegin()
+{
+    // Base
+    GPUDeviceDX::RenderBegin();
+
+    SmallBuffers.RenderBegin(_mainContext);
 }
 
 void GPUDeviceDX12::RenderEnd()
@@ -1129,6 +1139,7 @@ void GPUDeviceDX12::Dispose()
     Heap_Sampler.ReleaseGPU();
     RingHeap_CBV_SRV_UAV.ReleaseGPU();
     RingHeap_Sampler.ReleaseGPU();
+    SmallBuffers.ReleaseGPU();
     UploadBuffer.ReleaseGPU();
     SAFE_DELETE(DrawIndirectCommandSignature);
     SAFE_DELETE(DrawIndexedIndirectCommandSignature);
@@ -1243,30 +1254,38 @@ void GPUDeviceDX12::AddResourceToLateRelease(IGraphicsUnknown* resource, D3D12MA
 
 void GPUDeviceDX12::updateRes2Dispose()
 {
-    uint64 currentFrame = Engine::FrameCount;
-    if (_state == DeviceState::Disposing)
-    {
-        // During device disposing we want to remove all resources
-        currentFrame = MAX_uint32;
-    }
+    PROFILE_CPU_NAMED("Release Resources");
 
-    _res2DisposeLock.Lock();
-    for (int32 i = _res2Dispose.Count() - 1; i >= 0 && i < _res2Dispose.Count(); i--)
+    // During device disposing we want to remove all resources
+    const bool releaseAll = _state == DeviceState::Disposing;
+    const uint64 currentFrame = Engine::FrameCount;
+
+    // Releasing a resource with its own memory is slow (around 0.1 ms), so limit the time spent on it in a single frame and leave the rest for the next frames (eg. after unloading many assets at once)
+    const double timeLimit = Platform::GetTimeSeconds() + 0.001;
+
+    // Release the oldest resources first and keep the order of the others
+    ScopeLock lock(_res2DisposeLock);
+    int32 minReleases = _res2Dispose.Count() / DX12_RESOURCE_DELETE_SAFE_FRAMES_COUNT; // Always release a part of the list so it cannot grow without a limit
+    int32 left = 0;
+    bool hasTime = true;
+    for (int32 i = 0; i < _res2Dispose.Count(); i++)
     {
-        const DisposeResourceEntry& entry = _res2Dispose[i];
-        if (entry.TargetFrame <= currentFrame)
+        const DisposeResourceEntry entry = _res2Dispose[i];
+        if (!releaseAll && (!hasTime || entry.TargetFrame > currentFrame))
         {
-            if (entry.Allocation)
-                entry.Allocation->Release();
-            auto refs = entry.Resource->Release();
-            if (refs != 0)
-            {
-                LOG(Error, "Late release resource has not been fully released. References left: {0}", refs);
-            }
-            _res2Dispose.RemoveAt(i);
+            _res2Dispose[left++] = entry;
+            continue;
         }
+        if (entry.Allocation)
+            entry.Allocation->Release();
+        auto refs = entry.Resource->Release();
+        if (refs != 0)
+        {
+            LOG(Error, "Late release resource has not been fully released. References left: {0}", refs);
+        }
+        hasTime = --minReleases > 0 || Platform::GetTimeSeconds() < timeLimit;
     }
-    _res2DisposeLock.Unlock();
+    _res2Dispose.Resize(left);
 }
 
 #if PLATFORM_XBOX_SCARLETT || PLATFORM_XBOX_ONE
