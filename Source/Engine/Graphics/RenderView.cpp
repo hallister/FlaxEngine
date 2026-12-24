@@ -23,8 +23,7 @@ void RenderView::Prepare(RenderContext& renderContext)
     if (renderContext.List->Setup.UseTemporalAAJitter)
     {
         // Move to the next frame
-        const int MaxSampleCount = 8;
-        if (++TaaFrameIndex >= MaxSampleCount)
+        if (++TaaFrameIndex >= renderContext.List->Setup.TemporalAAJitterSamples)
             TaaFrameIndex = 0;
 
         // Calculate jitter
