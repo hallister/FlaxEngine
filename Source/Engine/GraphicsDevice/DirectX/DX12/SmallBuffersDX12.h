@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Engine/Core/Collections/Array.h"
+#include "Engine/Platform/Platform.h"
 #include "Engine/Platform/CriticalSection.h"
 #include "ResourceOwnerDX12.h"
 
@@ -78,6 +79,7 @@ private:
     Array<FreeEntry> _toFree;
     Array<UploadEntry> _uploads;
     Array<byte> _uploadsData;
+    volatile int64 _hasUploads = 0;
 
 public:
     SmallBuffersDX12(GPUDeviceDX12* device);
@@ -102,9 +104,18 @@ public:
     void Free(const Allocation& range);
 
     /// <summary>
-    /// Uploads the data to the range at the beginning of the next frame rendering, before anything is drawn. Copies the data. Can be used from any thread.
+    /// Uploads the data to the range before the next drawing. Copies the data. Can be used from any thread.
     /// </summary>
     void Upload(const Allocation& range, const void* data, uint32 size);
+
+    /// <summary>
+    /// Runs the uploads added since the last call (if any). Called with the opened commands list on a rendering thread.
+    /// </summary>
+    FORCE_INLINE void FlushUploads(GPUContextDX12* context)
+    {
+        if (Platform::AtomicRead(&_hasUploads))
+            RunUploads(context);
+    }
 
     /// <summary>
     /// Runs the uploads and frees unused ranges. Called with the opened commands list, before any other rendering in a frame.
@@ -117,6 +128,7 @@ public:
     void ReleaseGPU();
 
 private:
+    void RunUploads(GPUContextDX12* context);
     Block* CreateBlock();
 };
 

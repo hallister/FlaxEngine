@@ -701,6 +701,9 @@ void GPUContextDX12::flushPS()
 
 void GPUContextDX12::OnDrawCall()
 {
+    // Buffers created on other threads during rendering can be already in use
+    _device->SmallBuffers.FlushUploads(this);
+
     // Ensure state of the vertex and index buffers
     for (int32 i = 0; i < _vbCount; i++)
     {
@@ -1444,6 +1447,10 @@ void GPUContextDX12::UpdateBuffer(GPUBuffer* buffer, const void* data, uint32 si
 
     auto bufferDX12 = (GPUBufferDX12*)buffer;
 
+    // Initial data goes first
+    if (bufferDX12->IsShared())
+        _device->SmallBuffers.FlushUploads(this);
+
     SetResourceState(bufferDX12, D3D12_RESOURCE_STATE_COPY_DEST);
     flushRBs();
 
@@ -1457,6 +1464,10 @@ void GPUContextDX12::copyBuffer(GPUBufferDX12* dstBuffer, uint64 dstOffset, GPUB
     ID3D12Resource* src = srcBuffer->GetResource();
     dstOffset += dstBuffer->GetOffset();
     srcOffset += srcBuffer->GetOffset();
+
+    // Initial data goes first
+    if (dstBuffer->IsShared() || srcBuffer->IsShared())
+        _device->SmallBuffers.FlushUploads(this);
 
     if (dst == src)
     {

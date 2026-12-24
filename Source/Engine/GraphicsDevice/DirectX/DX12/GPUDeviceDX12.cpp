@@ -1264,6 +1264,7 @@ void GPUDeviceDX12::updateRes2Dispose()
 
     // Release the oldest resources first and keep the order of the others
     ScopeLock lock(_res2DisposeLock);
+    int32 minReleases = _res2Dispose.Count() / DX12_RESOURCE_DELETE_SAFE_FRAMES_COUNT; // Always release a part of the list so it cannot grow without a limit
     int32 left = 0;
     bool hasTime = true;
     for (int32 i = 0; i < _res2Dispose.Count(); i++)
@@ -1281,7 +1282,7 @@ void GPUDeviceDX12::updateRes2Dispose()
         {
             LOG(Error, "Late release resource has not been fully released. References left: {0}", refs);
         }
-        hasTime = Platform::GetTimeSeconds() < timeLimit;
+        hasTime = --minReleases > 0 || Platform::GetTimeSeconds() < timeLimit;
     }
     _res2Dispose.Resize(left);
 }

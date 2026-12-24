@@ -82,24 +82,32 @@ void SmallBuffersDX12::Upload(const Allocation& range, const void* data, uint32 
     ScopeLock lock(_locker);
     _uploads.Add({ range, _uploadsData.Count(), size });
     _uploadsData.Add((const byte*)data, (int32)size);
+    Platform::AtomicStore(&_hasUploads, 1);
+}
+
+void SmallBuffersDX12::RunUploads(GPUContextDX12* context)
+{
+    PROFILE_CPU_NAMED("Upload Small Buffers");
+    ScopeLock lock(_locker);
+    for (const UploadEntry& e : _uploads)
+        context->SetResourceState(e.Range.Block, D3D12_RESOURCE_STATE_COPY_DEST);
+    context->FlushResourceBarriers();
+    for (const UploadEntry& e : _uploads)
+        _device->UploadBuffer.UploadBuffer(context->GetCommandList(), e.Range.Block->GetResource(), e.Range.Offset, _uploadsData.Get() + e.DataOffset, e.DataSize);
+    _uploads.Clear();
+    if (_uploadsData.Capacity() > DX12_SMALL_BUFFERS_BLOCK_SIZE)
+        _uploadsData.SetCapacity(0, false); // Don't keep the memory after a large upload (eg. level loading)
+    else
+        _uploadsData.Clear();
+    Platform::AtomicStore(&_hasUploads, 0);
 }
 
 void SmallBuffersDX12::RenderBegin(GPUContextDX12* context)
 {
-    ScopeLock lock(_locker);
-
     // Upload the data (before freeing ranges, so data never goes to a range that is already used by the other buffer)
-    if (_uploads.HasItems())
-    {
-        PROFILE_CPU_NAMED("Upload Small Buffers");
-        for (const UploadEntry& e : _uploads)
-            context->SetResourceState(e.Range.Block, D3D12_RESOURCE_STATE_COPY_DEST);
-        context->FlushResourceBarriers();
-        for (const UploadEntry& e : _uploads)
-            _device->UploadBuffer.UploadBuffer(context->GetCommandList(), e.Range.Block->GetResource(), e.Range.Offset, _uploadsData.Get() + e.DataOffset, e.DataSize);
-        _uploads.Clear();
-        _uploadsData.Clear();
-    }
+    FlushUploads(context);
+
+    ScopeLock lock(_locker);
 
     // Free the ranges that are no longer used by GPU
     if (_toFree.HasItems())
@@ -179,6 +187,8 @@ SmallBuffersDX12::Block* SmallBuffersDX12::CreateBlock()
     resourceDesc.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
     D3D12MA::ALLOCATION_DESC allocationDesc = {};
     allocationDesc.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+    static_assert(DX12_SMALL_BUFFERS_BLOCK_SIZE >= GPUDeviceDX12::CommittedMinBytes, "Large buffers use own memory.");
+    allocationDesc.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;
     ID3D12Resource* resource;
     D3D12MA::Allocation* allocation;
     HRESULT result = _device->Allocator->CreateResource(&allocationDesc, &resourceDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, &allocation, IID_PPV_ARGS(&resource));
