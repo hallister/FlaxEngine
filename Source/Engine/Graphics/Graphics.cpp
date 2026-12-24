@@ -8,6 +8,9 @@
 #include "Engine/Core/Config/GraphicsSettings.h"
 #include "Engine/Engine/CommandLine.h"
 #include "Engine/Engine/EngineService.h"
+#include "Engine/Engine/Globals.h"
+#include "Engine/Platform/File.h"
+#include "Engine/Platform/FileSystem.h"
 #include "Engine/Profiler/ProfilerGPU.h"
 #include "Engine/Profiler/ProfilerMemory.h"
 #if !USE_EDITOR
@@ -66,6 +69,45 @@ public:
 
 GraphicsService GraphicsServiceInstance;
 
+namespace
+{
+    String GetPreferredRendererPath()
+    {
+        return Globals::ProductLocalFolder / TEXT("PreferredRenderer.txt");
+    }
+}
+
+RendererType Graphics::GetPreferredRenderer()
+{
+    const String path = GetPreferredRendererPath();
+    String name;
+    if (FileSystem::FileExists(path) && !File::ReadAllText(path, name))
+    {
+        name = name.TrimTrailing();
+        for (int32 i = 1; i < (int32)RendererType::MAX; i++)
+        {
+            if (name == ::ToString((RendererType)i))
+                return (RendererType)i;
+        }
+    }
+    return RendererType::Unknown;
+}
+
+void Graphics::SetPreferredRenderer(RendererType value)
+{
+    if (value == GetPreferredRenderer())
+        return;
+    const String path = GetPreferredRendererPath();
+    if (value == RendererType::Unknown || value >= RendererType::MAX)
+    {
+        if (FileSystem::FileExists(path) && FileSystem::DeleteFile(path))
+            LOG(Warning, "Failed to clear the preferred renderer at '{0}'", path);
+        return;
+    }
+    if (File::WriteAllText(path, String(::ToString(value)), Encoding::ANSI))
+        LOG(Warning, "Failed to save the preferred renderer to '{0}'", path);
+}
+
 void GraphicsSettings::Apply()
 {
     Graphics::UseVSync = UseVSync;
@@ -114,6 +156,18 @@ bool GraphicsService::Init()
     PixelFormatExtensions::Init();
     GPUDevice* device = nullptr;
 
+    // Use the backend picked for the game, unless the command line forces one
+    RendererType preferred = RendererType::Unknown;
+#if !USE_EDITOR
+    const auto& options = CommandLine::Options;
+    if (!options.Null.IsTrue() && !options.Vulkan.IsTrue() && !options.D3D12.IsTrue() && !options.D3D11.IsTrue() && !options.D3D10.IsTrue())
+    {
+        preferred = Graphics::GetPreferredRenderer();
+        if (preferred != RendererType::Unknown)
+            LOG(Info, "Preferred renderer: {0}", ::ToString(preferred));
+    }
+#endif
+
     // Null
     if (!device && CommandLine::Options.Null.IsTrue())
     {
@@ -125,7 +179,7 @@ bool GraphicsService::Init()
     }
 
     // Vulkan
-    if (!device && CommandLine::Options.Vulkan.IsTrue())
+    if (!device && (CommandLine::Options.Vulkan.IsTrue() || preferred == RendererType::Vulkan))
     {
 #if GRAPHICS_API_VULKAN
         device = CreateGPUDeviceVulkan();
@@ -135,7 +189,7 @@ bool GraphicsService::Init()
     }
 
     // DirectX 12
-    if (!device && CommandLine::Options.D3D12.IsTrue())
+    if (!device && (CommandLine::Options.D3D12.IsTrue() || preferred == RendererType::DirectX12))
     {
 #if GRAPHICS_API_DIRECTX12
         if (Platform::IsWindows10())
@@ -148,7 +202,7 @@ bool GraphicsService::Init()
     }
 
     // DirectX 11 and DirectX 10
-    if (!device && (CommandLine::Options.D3D11.IsTrue() || CommandLine::Options.D3D10.IsTrue()))
+    if (!device && (CommandLine::Options.D3D11.IsTrue() || CommandLine::Options.D3D10.IsTrue() || preferred == RendererType::DirectX11))
     {
 #if GRAPHICS_API_DIRECTX11
         device = CreateGPUDeviceDX11();
