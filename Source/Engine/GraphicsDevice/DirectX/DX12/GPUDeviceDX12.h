@@ -9,6 +9,7 @@
 #include "../IncludeDirectXHeaders.h"
 #include "ResourceOwnerDX12.h"
 #include "UploadBufferDX12.h"
+#include "SmallBuffersDX12.h"
 #include "QueryHeapDX12.h"
 #include "DescriptorHeapDX12.h"
 
@@ -91,6 +92,7 @@ public:
     // lives (1000 freed 2 MB buffers next to live 64 KB buffers: 2.37 GB kept placed, 0.45 GB committed).
     static constexpr uint64 CommittedMinBytes = 1024 * 1024;
     UploadBufferDX12 UploadBuffer;
+    SmallBuffersDX12 SmallBuffers;
     bool AllowTearing = false;
     CommandSignatureDX12* DispatchIndirectCommandSignature = nullptr;
     CommandSignatureDX12* DrawIndexedIndirectCommandSignature = nullptr;
@@ -209,6 +211,7 @@ public:
     GPUMemoryStats GetMemoryStats() override;
     bool Init() override;
     void DrawBegin() override;
+    void RenderBegin() override;
     void RenderEnd() override;
     void OnCrash() override;
     void Dispose() final override;

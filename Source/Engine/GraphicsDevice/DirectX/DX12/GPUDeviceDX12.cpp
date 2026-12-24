@@ -577,6 +577,7 @@ GPUDeviceDX12::GPUDeviceDX12(IDXGIFactory4* dxgiFactory, GPUAdapterDX* adapter)
     , _commandQueue(nullptr)
     , _mainContext(nullptr)
     , UploadBuffer(this)
+    , SmallBuffers(this)
     , Heap_CBV_SRV_UAV(this, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4 * 1024, false)
     , Heap_RTV(this, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1 * 1024, false)
     , Heap_DSV(this, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 64, false)
@@ -1001,6 +1002,14 @@ void GPUDeviceDX12::DrawBegin()
     UploadBuffer.BeginGeneration(Engine::FrameCount);
 }
 
+void GPUDeviceDX12::RenderBegin()
+{
+    // Base
+    GPUDeviceDX::RenderBegin();
+
+    SmallBuffers.RenderBegin(_mainContext);
+}
+
 void GPUDeviceDX12::RenderEnd()
 {
     // Base
@@ -1129,6 +1138,7 @@ void GPUDeviceDX12::Dispose()
     Heap_Sampler.ReleaseGPU();
     RingHeap_CBV_SRV_UAV.ReleaseGPU();
     RingHeap_Sampler.ReleaseGPU();
+    SmallBuffers.ReleaseGPU();
     UploadBuffer.ReleaseGPU();
     SAFE_DELETE(DrawIndirectCommandSignature);
     SAFE_DELETE(DrawIndexedIndirectCommandSignature);
