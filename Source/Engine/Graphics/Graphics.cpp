@@ -356,6 +356,7 @@ bool GraphicsService::Init()
     if (device->IsDebugToolAttached
 #if USE_EDITOR || !BUILD_RELEASE
         || CommandLine::Options.ShaderProfile.IsTrue()
+        || CommandLine::Options.GPUDebug.IsTrue()
 #endif
 #if USE_EDITOR
         || CommandLine::Options.ShaderDebug.IsTrue()

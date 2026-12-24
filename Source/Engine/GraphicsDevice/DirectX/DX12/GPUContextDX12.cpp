@@ -10,6 +10,7 @@
 #endif
 #include "GPUContextDX12.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Engine/CommandLine.h"
 #include "Engine/Core/Math/Color32.h"
 #include "Engine/Core/Math/Viewport.h"
 #include "Engine/Core/Math/Rectangle.h"
@@ -840,6 +841,9 @@ void GPUContextDX12::EventBegin(const Char* name)
 {
 #if USE_PIX
     PIXBeginEvent(_commandList, 0, name);
+#elif GPU_ENABLE_DEBUG_LAYER
+    if (CommandLine::Options.GPUDebug.IsTrue())
+        _commandList->BeginEvent(0, name, (StringUtils::Length(name) + 1) * sizeof(Char));
 #endif
 
 #if GPU_ENABLE_TRACY
@@ -859,6 +863,9 @@ void GPUContextDX12::EventEnd()
 
 #if USE_PIX
     PIXEndEvent(_commandList);
+#elif GPU_ENABLE_DEBUG_LAYER
+    if (CommandLine::Options.GPUDebug.IsTrue())
+        _commandList->EndEvent();
 #endif
 }
 

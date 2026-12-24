@@ -690,6 +690,12 @@ void DrawEmittersGPU(GPUContext* context, RenderContextBatch& renderContextBatch
     bool sorting = false;
     for (const GPUEmitterDraw& draw : GPUEmitterDraws)
     {
+        // TEST ONLY: is the uninitialized counter used for indirect draw?
+        if (draw.Buffer->GPU.PendingClear)
+            LOG(Warning, "Drawing GPU particles with a counter that was not cleared, emitter {}", draw.Buffer->Emitter->ToString());
+    }
+    for (const GPUEmitterDraw& draw : GPUEmitterDraws)
+    {
         indirectArgsSize += draw.IndirectArgsSize;
         sorting |= draw.Sorting;
     }

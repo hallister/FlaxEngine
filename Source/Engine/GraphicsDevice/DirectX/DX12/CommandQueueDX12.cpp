@@ -67,15 +67,20 @@ void FenceDX12::WaitGPU(CommandQueueDX12* queue, uint64 value)
 
 void FenceDX12::WaitCPU(uint64 value)
 {
-    if (IsFenceComplete(value))
-        return;
-    PROFILE_CPU();
-    ZoneColor(TracyWaitZoneColor);
-    ScopeLock lock(_locker);
+    if (!IsFenceComplete(value))
+    {
+        PROFILE_CPU();
+        ZoneColor(TracyWaitZoneColor);
+        ScopeLock lock(_locker);
 
-    _fence->SetEventOnCompletion(value, _event);
-    WaitForSingleObject(_event, INFINITE);
-    _lastCompletedValue = _fence->GetCompletedValue();
+        _fence->SetEventOnCompletion(value, _event);
+        WaitForSingleObject(_event, INFINITE);
+        _lastCompletedValue = _fence->GetCompletedValue();
+    }
+
+    // Fences of the removed device are all signaled with a maximum value
+    if (_lastCompletedValue == MAX_uint64)
+        RenderToolsDX::LogD3DResult(DXGI_ERROR_DEVICE_REMOVED, __FILE__, __LINE__);
 }
 
 bool FenceDX12::IsFenceComplete(uint64 value)

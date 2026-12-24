@@ -196,6 +196,9 @@ private:
     void updateFrameEvents();
 #endif
     void updateRes2Dispose();
+#if GPU_ENABLE_DEBUG_LAYER && LOG_ENABLE
+    void LogDebugMessages();
+#endif
 
 public:
     // [GPUDeviceDX]

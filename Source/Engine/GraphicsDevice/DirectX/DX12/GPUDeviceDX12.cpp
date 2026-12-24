@@ -438,6 +438,15 @@ GPUDevice* GPUDeviceDX12::Create()
             dredSettings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
         }
 #endif
+#ifdef __ID3D12DeviceRemovedExtendedDataSettings1_FWD_DEFINED__
+        ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dredSettings1;
+        D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings1));
+        if (dredSettings1)
+        {
+            // Store names of the GPU events
+            dredSettings1->SetBreadcrumbContextEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+        }
+#endif
     }
 #endif
 
@@ -781,8 +790,10 @@ bool GPUDeviceDX12::Init()
 
         infoQueue->AddStorageFilterEntries(&filter);
 
-        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
-        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
+        // Messages are written to the log (see DrawBegin), so break only for the debugger
+        const BOOL breakOnError = Platform::IsDebuggerPresent();
+        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, breakOnError);
+        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, breakOnError);
         //infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_WARNING, TRUE);
     }
 #endif
@@ -999,9 +1010,40 @@ void GPUDeviceDX12::DrawBegin()
     // Base
     GPUDeviceDX::DrawBegin();
 
+#if GPU_ENABLE_DEBUG_LAYER && LOG_ENABLE
+    LogDebugMessages();
+#endif
     updateRes2Dispose();
     UploadBuffer.BeginGeneration(Engine::FrameCount);
 }
+
+#if GPU_ENABLE_DEBUG_LAYER && LOG_ENABLE
+
+void GPUDeviceDX12::LogDebugMessages()
+{
+    ComPtr<ID3D12InfoQueue> infoQueue;
+    if (_debugLayer)
+        _device->QueryInterface(IID_PPV_ARGS(&infoQueue));
+    if (!infoQueue)
+        return;
+    Array<uint8> data;
+    const uint64 messagesCount = infoQueue->GetNumStoredMessages();
+    for (uint64 i = 0; i < messagesCount; i++)
+    {
+        SIZE_T length = 0;
+        if (FAILED(infoQueue->GetMessage(i, nullptr, &length)) || length == 0)
+            continue;
+        data.Resize((int32)length);
+        auto message = (D3D12_MESSAGE*)data.Get();
+        if (FAILED(infoQueue->GetMessage(i, message, &length)))
+            continue;
+        const LogType logType = message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR ? LogType::Error : LogType::Warning;
+        Log::Logger::Write(logType, String::Format(TEXT("[D3D12] {0} (id: {1})"), String(message->pDescription), (int32)message->ID));
+    }
+    infoQueue->ClearStoredMessages();
+}
+
+#endif
 
 void GPUDeviceDX12::RenderBegin()
 {
@@ -1021,8 +1063,68 @@ void GPUDeviceDX12::RenderEnd()
         heap->EndFrame(_mainContext);
 }
 
+#if defined(__ID3D12DeviceRemovedExtendedData1_FWD_DEFINED__) && LOG_ENABLE
+
+static void LogRemovedDeviceAllocations(const Char* title, const D3D12_DRED_ALLOCATION_NODE1* node)
+{
+    for (int32 i = 0; node && i < 32; i++, node = node->pNext)
+    {
+        const String name = node->ObjectNameW ? String(node->ObjectNameW) : String(node->ObjectNameA);
+        LOG(Error, "[D3D12 Crash] {}: '{}', type {}", title, name, (int32)node->AllocationType);
+    }
+}
+
+static void LogRemovedDevice(ID3D12Device* device)
+{
+    ComPtr<ID3D12DeviceRemovedExtendedData1> dred;
+    device->QueryInterface(IID_PPV_ARGS(&dred));
+    if (!dred)
+        return;
+
+    // Commands lists that GPU did not finish
+    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 breadcrumbs;
+    if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput1(&breadcrumbs)))
+    {
+        for (auto node = breadcrumbs.pHeadAutoBreadcrumbNode; node; node = node->pNext)
+        {
+            const uint32 done = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
+            if (done == 0 || done >= node->BreadcrumbCount)
+                continue;
+            LOG(Error, "[D3D12 Crash] Commands list stopped after {} of {} operations", done, node->BreadcrumbCount);
+            const uint32 from = done > 24 ? done - 24 : 0;
+            const uint32 to = Math::Min(done + 8, node->BreadcrumbCount);
+            for (uint32 i = from; i < to; i++)
+                LOG(Error, "[D3D12 Crash]   {}{}: operation {}", i < done ? TEXT("") : TEXT("not done "), i, (int32)node->pCommandHistory[i]);
+            for (uint32 i = 0; i < node->BreadcrumbContextsCount; i++)
+            {
+                const auto& context = node->pBreadcrumbContexts[i];
+                if (context.BreadcrumbIndex + 200 >= done && context.BreadcrumbIndex <= done + 8)
+                    LOG(Error, "[D3D12 Crash]   event at {}: {}", context.BreadcrumbIndex, String(context.pContextString));
+            }
+        }
+    }
+
+    // Invalid memory access
+    D3D12_DRED_PAGE_FAULT_OUTPUT1 pageFault;
+    if (SUCCEEDED(dred->GetPageFaultAllocationOutput1(&pageFault)))
+    {
+        LOG(Error, "[D3D12 Crash] Page fault address: {}", (uint64)pageFault.PageFaultVA);
+        LogRemovedDeviceAllocations(TEXT("Existing resource at address"), pageFault.pHeadExistingAllocationNode);
+        LogRemovedDeviceAllocations(TEXT("Released resource at address"), pageFault.pHeadRecentFreedAllocationNode);
+    }
+}
+
+#endif
+
 void GPUDeviceDX12::OnCrash()
 {
+#if defined(__ID3D12DeviceRemovedExtendedData1_FWD_DEFINED__) && LOG_ENABLE
+    LogRemovedDevice(_device);
+#endif
+#if GPU_ENABLE_DEBUG_LAYER && LOG_ENABLE
+    LogDebugMessages();
+#endif
+
     // Dump allocator stats
     //D3D12MA::TotalStatistics statistics;
     //Allocator->CalculateStatistics(&statistics);
