@@ -3,6 +3,7 @@
 #include "Graphics.h"
 #include "GPUDevice.h"
 #include "PixelFormatExtensions.h"
+#include "RenderTask.h"
 #include "Async/GPUTasksManager.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Config/GraphicsSettings.h"
@@ -10,6 +11,7 @@
 #include "Engine/Engine/Engine.h"
 #include "Engine/Engine/EngineService.h"
 #include "Engine/Engine/Globals.h"
+#include "Engine/Level/Level.h"
 #include "Engine/Platform/File.h"
 #include "Engine/Platform/FileSystem.h"
 #include "Engine/Profiler/ProfilerGPU.h"
@@ -77,12 +79,10 @@ namespace
     // Added after the renderer name in the file while the game starts with it. Found at the next start, it means that the last one crashed.
     const Char* PreferredRendererStartingSuffix = TEXT(" (starting)");
 
-    // Amount of frames to draw before the start counts as done (GPU works a few frames behind so errors come later)
-    const uint64 PreferredRendererStartFrames = 10;
-
     RendererType PreferredRenderer = RendererType::Unknown;
     bool PreferredRendererLoaded = false;
     bool PreferredRendererStarting = false;
+    bool PreferredRendererPresented = false;
 
     String GetPreferredRendererPath()
     {
@@ -151,14 +151,38 @@ void Graphics::SetPreferredRenderer(RendererType value)
     SavePreferredRenderer();
 }
 
-void GraphicsService::Update()
+// The start with the preferred renderer is done once a frame with the first scene is presented (splash screen is drawn before it)
+void OnPreferredRendererPresent(RenderTask* task)
 {
-    if (PreferredRendererStarting && Engine::FrameCount >= PreferredRendererStartFrames)
+    PreferredRendererPresented = true;
+}
+
+void OnPreferredRendererSceneLoaded(Scene* scene, const Guid& sceneId)
+{
+    if (PreferredRendererStarting && MainRenderTask::Instance)
     {
-        // The game runs with the preferred renderer so use it the next time too
+        MainRenderTask::Instance->Present.Unbind<OnPreferredRendererPresent>();
+        MainRenderTask::Instance->Present.Bind<OnPreferredRendererPresent>();
+    }
+}
+
+void EndPreferredRendererStart()
+{
+    Level::SceneLoaded.Unbind<OnPreferredRendererSceneLoaded>();
+    if (MainRenderTask::Instance)
+        MainRenderTask::Instance->Present.Unbind<OnPreferredRendererPresent>();
+    PreferredRendererPresented = false;
+    if (PreferredRendererStarting)
+    {
         PreferredRendererStarting = false;
         SavePreferredRenderer();
     }
+}
+
+void GraphicsService::Update()
+{
+    if (PreferredRendererPresented)
+        EndPreferredRendererStart();
 }
 
 void GraphicsSettings::Apply()
@@ -229,6 +253,7 @@ bool GraphicsService::Init()
             LOG(Info, "Preferred renderer: {0}", ::ToString(preferred));
             PreferredRendererStarting = true;
             SavePreferredRenderer();
+            Level::SceneLoaded.Bind<OnPreferredRendererSceneLoaded>();
         }
     }
 #endif
@@ -357,6 +382,10 @@ bool GraphicsService::Init()
 
 void GraphicsService::BeforeExit()
 {
+    // Closing the game early is not a crash
+    if (PreferredRendererStarting && Engine::FatalError == FatalErrorType::None)
+        EndPreferredRendererStart();
+
     if (GPUDevice::Instance)
     {
         // Start disposing
