@@ -62,8 +62,9 @@ void DefaultGPUTasksExecutor::FrameBegin()
 
     // TEST ONLY: these buffers can be drawn this frame without their data
     const int32 waiting = tasksManager->CountWaitingBufferUploads();
-    if (waiting != 0)
-        LOG(Warning, "{} buffer uploads wait for the next frame", waiting);
+    const int32 notChecked = tasksManager->GetTaskCount();
+    if (waiting != 0 || notChecked != 0)
+        LOG(Warning, "{} buffer uploads wait for the next frame (and {} tasks of any kind)", waiting, notChecked);
 }
 
 void DefaultGPUTasksExecutor::FrameEnd()
