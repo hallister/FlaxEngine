@@ -292,10 +292,38 @@ void RenderList::ReturnToPool(RenderList* cache)
     MemPoolLocker.Unlock();
 }
 
+namespace
+{
+    // Vertex stream of object indices 0..N-1 for the draws of batches with an external objects buffer (BatchedDrawCall::ObjectsBuffer): the start instance offsets into it
+    GPUBuffer* ObjectIndicesBuffer = nullptr;
+
+    GPUBuffer* GetObjectIndices(uint32 count)
+    {
+        if (ObjectIndicesBuffer && ObjectIndicesBuffer->GetElementsCount() >= count)
+            return ObjectIndicesBuffer;
+        PROFILE_CPU();
+        count = Math::Max(Math::RoundUpToPowerOf2(count), 65536u);
+        Array<uint32> indices;
+        indices.Resize((int32)count);
+        for (uint32 i = 0; i < count; i++)
+            indices.Get()[i] = i;
+        if (!ObjectIndicesBuffer)
+            ObjectIndicesBuffer = GPUDevice::Instance->CreateBuffer(TEXT("Object Indices Buffer"));
+        auto layout = GPUVertexLayout::Get({ { VertexElement::Types::Attribute0, 3, 0, 1, PixelFormat::R32_UInt } });
+        if (ObjectIndicesBuffer->Init(GPUBufferDescription::Vertex(layout, sizeof(ShaderObjectDrawInstanceData), count, indices.Get())))
+        {
+            LOG(Error, "Failed to create the object indices buffer for {0} objects.", count);
+            return nullptr;
+        }
+        return ObjectIndicesBuffer;
+    }
+}
+
 void RenderList::CleanupCache()
 {
     // Don't call it during rendering (data may be already in use)
     ASSERT(GPUDevice::Instance == nullptr || GPUDevice::Instance->CurrentTask == nullptr);
+    SAFE_DELETE_GPU_RESOURCE(ObjectIndicesBuffer);
 
     // Free extensions
     for (IExtension* e : GetExtensions())
@@ -547,6 +575,8 @@ BatchedDrawCall::BatchedDrawCall(BatchedDrawCall&& other) noexcept
     : DrawCall(other.DrawCall)
     , ObjectsStartIndex(other.ObjectsStartIndex)
     , Instances(MoveTemp(other.Instances))
+    , ObjectsBuffer(other.ObjectsBuffer)
+    , ObjectsOrigin(other.ObjectsOrigin)
 {
 }
 
@@ -800,7 +830,7 @@ void RenderList::BuildObjectsBuffer()
 {
     int32 count = DrawCalls.Count();
     for (const auto& e : BatchedDrawCalls)
-        count += e.Instances.Count();
+        count += e.ObjectsBuffer ? 0 : e.Instances.Count();
     ObjectBuffer.Clear();
     _objectsBufferDirty = false;
     if (count == 0)
@@ -818,6 +848,8 @@ void RenderList::BuildObjectsBuffer()
     int32 startIndex = DrawCalls.Count();
     for (auto& batch : BatchedDrawCalls)
     {
+        if (batch.ObjectsBuffer)
+            continue; // Drawn from its own objects buffer
         batch.ObjectsStartIndex = startIndex;
         Platform::MemoryCopy(dst, batch.Instances.Get(), batch.Instances.Count() * sizeof(ShaderObjectData));
         dst += batch.Instances.Count();
@@ -993,6 +1025,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
     context->ResetSR();
 
     // Prepare instance buffer
+    GPUBuffer* objectIndices = nullptr;
     if (useInstancing)
     {
         // Estimate the maximum amount of elements for all instanced draws
@@ -1003,11 +1036,17 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
             if (batch.BatchSize > 1)
                 instancesCount += batch.BatchSize;
         }
+        uint32 externalObjects = 0;
         for (int32 i = 0; i < list.PreBatchedDrawCalls.Count(); i++)
         {
             const BatchedDrawCall& batch = BatchedDrawCalls.Get()[list.PreBatchedDrawCalls.Get()[i]];
-            instancesCount += batch.Instances.Count();
+            if (batch.ObjectsBuffer)
+                externalObjects = Math::Max(externalObjects, batch.ObjectsBuffer->GetSize() / (uint32)sizeof(ShaderObjectData));
+            else
+                instancesCount += batch.Instances.Count();
         }
+        if (externalObjects != 0)
+            objectIndices = GetObjectIndices(externalObjects);
         if (instancesCount != 0)
         {
             PROFILE_CPU_NAMED("Build Instancing");
@@ -1031,6 +1070,8 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
             for (int32 i = 0; i < list.PreBatchedDrawCalls.Count(); i++)
             {
                 const BatchedDrawCall& batch = BatchedDrawCalls.Get()[list.PreBatchedDrawCalls.Get()[i]];
+                if (batch.ObjectsBuffer)
+                    continue;
                 for (int32 j = 0; j < batch.Instances.Count(); j++)
                 {
                     instanceData->ObjectIndex = batch.ObjectsStartIndex + j;
@@ -1043,7 +1084,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
             _instanceBuffer.Flush(context);
             ZoneValue(instancesCount);
         }
-        else
+        else if (!objectIndices)
         {
             // No batches so no instancing
             useInstancing = false;
@@ -1053,11 +1094,12 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
     // Execute draw calls
     int32 materialBinds = list.Batches.Count();
     MaterialBase::BindParameters bindParams(context, renderContext);
-    bindParams.ObjectBuffer = drawCallsList->ObjectBuffer.GetBuffer()->View();
+    GPUBufferView* objectBuffer = drawCallsList->ObjectBuffer.GetBuffer() ? drawCallsList->ObjectBuffer.GetBuffer()->View() : nullptr;
+    bindParams.ObjectBuffer = objectBuffer;
     bindParams.Input = input;
     bindParams.BindViewData();
     MaterialShaderDataPerDraw perDraw;
-    perDraw.DrawPadding = Float3::Zero;
+    perDraw.DrawObjectsOffset = Float3::Zero;
     GPUConstantBuffer* perDrawCB = IMaterial::BindParameters::PerDrawConstants;
     context->BindCB(2, perDrawCB); // TODO: use rootSignature/pushConstants on D3D12/Vulkan
     constexpr int32 vbMax = ARRAY_COUNT(DrawCall::Geometry.VertexBuffers);
@@ -1129,6 +1171,34 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
         {
             const BatchedDrawCall& batch = BatchedDrawCalls.Get()[list.PreBatchedDrawCalls.Get()[i]];
             const DrawCall& drawCall = batch.DrawCall;
+            if (batch.ObjectsBuffer)
+            {
+                // Instances from the caller's objects buffer, indexed by the object indices stream from the start instance
+                if (!objectIndices)
+                    continue;
+                bindParams.Instanced = true;
+                bindParams.DrawCall = &drawCall;
+                bindParams.ObjectBuffer = batch.ObjectsBuffer->View();
+                bindParams.DrawCall->Material->Bind(bindParams);
+                bindParams.ObjectBuffer = objectBuffer;
+                perDraw.DrawObjectsOffset = (Float3)(batch.ObjectsOrigin - renderContext.View.Origin);
+                context->UpdateCB(perDrawCB, &perDraw);
+                perDraw.DrawObjectsOffset = Float3::Zero;
+
+                Platform::MemoryCopy(vb, drawCall.Geometry.VertexBuffers, sizeof(DrawCall::Geometry.VertexBuffers));
+                Platform::MemoryCopy(vbOffsets, drawCall.Geometry.VertexBuffersOffsets, sizeof(DrawCall::Geometry.VertexBuffersOffsets));
+                vb[3] = objectIndices;
+                context->BindIB(drawCall.Geometry.IndexBuffer);
+                context->BindVB(GetVB(vb, vbMax + 1), vbOffsets);
+                vb[3] = _instanceBuffer.GetBuffer();
+
+                if (drawCall.InstanceCount == 0)
+                    context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+                else
+                    context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, drawCall.InstanceCount, (int32)batch.ObjectsStartIndex, 0, drawCall.Draw.StartIndex);
+                context->UpdateCB(perDrawCB, &perDraw);
+                continue;
+            }
 
             bindParams.Instanced = true;
             bindParams.DrawCall = &drawCall;
@@ -1183,6 +1253,28 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
         {
             const BatchedDrawCall& batch = BatchedDrawCalls.Get()[list.PreBatchedDrawCalls.Get()[i]];
             const DrawCall& drawCall = batch.DrawCall;
+            if (batch.ObjectsBuffer)
+            {
+                // Without instancing, each of the caller's objects is drawn on its own (indirect draws need instancing)
+                if (drawCall.InstanceCount == 0)
+                    continue;
+                bindParams.DrawCall = &drawCall;
+                bindParams.ObjectBuffer = batch.ObjectsBuffer->View();
+                bindParams.DrawCall->Material->Bind(bindParams);
+                bindParams.ObjectBuffer = objectBuffer;
+
+                context->BindIB(drawCall.Geometry.IndexBuffer);
+                context->BindVB(GetVB(drawCall.Geometry.VertexBuffers, vbMax), drawCall.Geometry.VertexBuffersOffsets);
+                perDraw.DrawObjectsOffset = (Float3)(batch.ObjectsOrigin - renderContext.View.Origin);
+                for (int32 j = 0; j < drawCall.InstanceCount; j++)
+                {
+                    perDraw.DrawObjectIndex = batch.ObjectsStartIndex + j;
+                    context->UpdateCB(perDrawCB, &perDraw);
+                    context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, 1, 0, 0, drawCall.Draw.StartIndex);
+                }
+                perDraw.DrawObjectsOffset = Float3::Zero;
+                continue;
+            }
 
             bindParams.DrawCall = &drawCall;
             bindParams.DrawCall->Material->Bind(bindParams);

@@ -8,6 +8,8 @@
 #include "Engine/Content/Assets/Model.h"
 #include "Engine/Graphics/GPUContext.h"
 #include "Engine/Graphics/GPUDevice.h"
+#include "Engine/Graphics/GPUBuffer.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Graphics/RenderContext.h"
 #include "Engine/Graphics/RenderTools.h"
 #include "Engine/Graphics/Shaders/GPUVertexLayout.h"
@@ -285,6 +287,84 @@ void Mesh::Draw(const RenderContextBatch& renderContextBatch, MaterialBase* mate
     // Push draw call to the render list
     BoundingSphere bounds(drawCall.ObjectPosition, drawCall.ObjectRadius);
     renderContext.List->AddDrawCall(renderContextBatch, drawModes, flags, shadowsMode, bounds, drawCall, receiveDecals, sortOrder);
+}
+
+namespace
+{
+    void AddObjectsDraw(const RenderContext& renderContext, const MeshBase& mesh, MaterialBase* material, GPUBuffer* objects, uint32 startObject, int32 objectsCount, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const Vector3& objectsOrigin, const BoundingSphere& worldBounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes, uint8 stencilValue)
+    {
+        if (!material || !material->IsSurface() || !mesh.IsInitialized() || !objects)
+            return;
+#if !BUILD_RELEASE
+        if (objects->GetFormat() != PixelFormat::R32G32B32A32_Float || !objects->IsShaderResource())
+        {
+            LOG(Error, "Mesh instances need a typed R32G32B32A32_Float shader resource buffer of objects ('{0}').", objects->GetName());
+            return;
+        }
+#endif
+        if (!indirectArgs && (uint64)startObject + (uint64)objectsCount > (uint64)(objects->GetSize() / sizeof(ShaderObjectData)))
+        {
+            LOG(Error, "Mesh instances {0}-{1} are out of the objects buffer ({2} objects).", startObject, startObject + objectsCount, objects->GetSize() / (uint32)sizeof(ShaderObjectData));
+            return;
+        }
+        drawModes &= material->GetDrawModes() & renderContext.View.Pass;
+        drawModes &= ~(DrawPass::Forward | DrawPass::Distortion); // Sorted transparency needs per-instance draw calls, distortion is not instanced
+        if (drawModes == DrawPass::None)
+            return;
+        const BoundingSphere bounds(worldBounds.Center - renderContext.View.Origin, worldBounds.Radius);
+        if (!renderContext.View.IsCullingDisabled && !renderContext.View.CullingFrustum.Intersects(bounds))
+            return;
+        RenderList* list = renderContext.List;
+
+        // Setup draw call batch
+        BatchedDrawCall batch(list);
+        DrawCall& drawCall = batch.DrawCall;
+        mesh.GetDrawCallGeometry(drawCall);
+        drawCall.Material = material;
+        drawCall.World = Matrix::Identity;
+        drawCall.ObjectPosition = bounds.Center;
+        drawCall.ObjectRadius = (float)bounds.Radius;
+        drawCall.Surface.GeometrySize = mesh.GetBox().GetSize();
+        drawCall.Surface.PrevWorld = Matrix::Identity;
+        drawCall.PerInstanceRandom = 0.0f;
+        drawCall.StencilValue = stencilValue;
+        if (indirectArgs)
+        {
+            drawCall.InstanceCount = 0;
+            drawCall.Draw.IndirectArgsBuffer = indirectArgs;
+            drawCall.Draw.IndirectArgsOffset = indirectArgsOffset;
+        }
+        else
+        {
+            drawCall.InstanceCount = objectsCount;
+        }
+        batch.ObjectsBuffer = objects;
+        batch.ObjectsOrigin = objectsOrigin;
+        batch.ObjectsStartIndex = startObject;
+        const int32 batchIndex = list->BatchedDrawCalls.Add(MoveTemp(batch));
+
+        // Add draw call to proper draw lists
+        if (EnumHasAnyFlags(drawModes, DrawPass::Depth))
+            list->DrawCallsLists[(int32)DrawCallsListType::Depth].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::GBuffer))
+            list->DrawCallsLists[(int32)(receiveDecals ? DrawCallsListType::GBuffer : DrawCallsListType::GBufferNoDecals)].PreBatchedDrawCalls.Add(batchIndex);
+        if (EnumHasAnyFlags(drawModes, DrawPass::MotionVectors) && (flags & StaticFlags::Transform) == StaticFlags::None)
+            list->DrawCallsLists[(int32)DrawCallsListType::MotionVectors].PreBatchedDrawCalls.Add(batchIndex);
+    }
+}
+
+void Mesh::DrawInstances(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, int32 startObject, int32 objectsCount, const Vector3& objectsOrigin, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes, uint8 stencilValue) const
+{
+    if (objectsCount <= 0 || startObject < 0)
+        return;
+    AddObjectsDraw(renderContext, *this, material, objects, (uint32)startObject, objectsCount, nullptr, 0, objectsOrigin, bounds, flags, receiveDecals, drawModes, stencilValue);
+}
+
+void Mesh::DrawInstancesIndirect(const RenderContext& renderContext, MaterialBase* material, GPUBuffer* objects, GPUBuffer* indirectArgs, uint32 indirectArgsOffset, const Vector3& objectsOrigin, const BoundingSphere& bounds, StaticFlags flags, bool receiveDecals, DrawPass drawModes, uint8 stencilValue) const
+{
+    if (!indirectArgs)
+        return;
+    AddObjectsDraw(renderContext, *this, material, objects, 0, 0, indirectArgs, indirectArgsOffset, objectsOrigin, bounds, flags, receiveDecals, drawModes, stencilValue);
 }
 
 void Mesh::Draw(const RenderContext& renderContext, const DrawInfo& info, float lodDitherFactor) const

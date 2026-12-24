@@ -34,7 +34,7 @@ MaterialInput GetMaterialInput(TessalationDSToPS input)
 {
 	MaterialInput output = GetGeometryMaterialInput(input.Geometry);
 #if USE_PER_DRAW_CONSTANTS
-	output.Object = LoadObject(ObjectsBuffer, input.Geometry.ObjectIndex);
+	output.Object = LoadDrawObject(ObjectsBuffer, input.Geometry.ObjectIndex);
 #else
 	LoadObjectFromCB(output.Object);
 #endif
