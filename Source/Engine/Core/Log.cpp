@@ -166,7 +166,7 @@ void Log::Logger::Write(const StringView& msg, LogType type)
 
 #if LOG_ENABLE_FILE
     // Write message to log file
-    constexpr int32 LogMaxWriteSize = 1 * 1024 * 1024; // 1GB
+    constexpr int32 LogMaxWriteSize = 256 * 1024 * 1024; // 1GB
     if (LogAfterInit && LogTotalWriteSize < LogMaxWriteSize)
     {
         LogTotalWriteSize += length;

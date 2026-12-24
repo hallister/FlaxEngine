@@ -23,6 +23,7 @@
 #include "Engine/Profiler/ProfilerCPU.h"
 #include "Engine/Profiler/ProfilerMemory.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Collections/Dictionary.h"
 #include "Engine/Core/Config/PlatformSettings.h"
 #include "Engine/Core/Types/StringBuilder.h"
 #include "Engine/Core/Utilities.h"
@@ -1036,6 +1037,13 @@ void GPUDeviceDX12::LogDebugMessages()
         data.Resize((int32)length);
         auto message = (D3D12_MESSAGE*)data.Get();
         if (FAILED(infoQueue->GetMessage(i, message, &length)))
+            continue;
+        // Log only the first few messages of each kind
+        static Dictionary<int32, int32> counts;
+        int32 count = 0;
+        counts.TryGet((int32)message->ID, count);
+        counts[(int32)message->ID] = ++count;
+        if (count > 20)
             continue;
         const LogType logType = message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR ? LogType::Error : LogType::Warning;
         Log::Logger::Write(logType, String::Format(TEXT("[D3D12] {0} (id: {1})"), String(message->pDescription), (int32)message->ID));
