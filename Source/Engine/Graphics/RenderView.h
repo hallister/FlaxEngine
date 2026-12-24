@@ -234,6 +234,16 @@ public:
     API_FIELD() Matrix PrevViewProjection;
 
     /// <summary>
+    /// The previous frame unscaled time used by the materials (in seconds).
+    /// </summary>
+    API_FIELD() float PrevTime = 0.0f;
+
+    /// <summary>
+    /// The previous frame scaled time used by the materials (in seconds).
+    /// </summary>
+    API_FIELD() float PrevScaledTime = 0.0f;
+
+    /// <summary>
     /// The main viewport view * projection matrix.
     /// </summary>
     API_FIELD() Matrix MainViewProjection;

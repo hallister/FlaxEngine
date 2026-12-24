@@ -294,6 +294,27 @@ Material GetMaterialPS(MaterialInput input)
 @4
 }
 
+#if USE_POSITION_OFFSET
+
+// Gets the previous frame position offset of the vertex. Position offset can be animated (eg. over time or by the object position) so motion vectors evaluate it again with the previous frame time and object transform, other passes don't use it.
+float3 GetPrevPositionOffset(MaterialInput input, float3 prevWorldPosition, float3 positionOffset)
+{
+	BRANCH
+	if (MotionVectorsPass != 0)
+	{
+		input.WorldPosition = prevWorldPosition;
+		input.Object.WorldMatrix = input.Object.PrevWorldMatrix;
+		TimeParam = PrevViewTimeParam;
+		ScaledTimeParam = PrevViewScaledTimeParam;
+		positionOffset = GetMaterialVS(input).PositionOffset;
+		TimeParam = ViewTimeParam;
+		ScaledTimeParam = ViewScaledTimeParam;
+	}
+	return positionOffset;
+}
+
+#endif
+
 // Calculates the transform matrix from mesh tangent space to local space
 float3x3 CalcTangentToLocal(ModelInput input)
 {
@@ -373,7 +394,7 @@ VertexOutput VS(ModelInput input)
 	// Apply world position offset per-vertex
 #if USE_POSITION_OFFSET
 	output.Geometry.WorldPosition += material.PositionOffset;
-	output.Geometry.PrevWorldPosition += material.PositionOffset;
+	output.Geometry.PrevWorldPosition += GetPrevPositionOffset(materialInput, output.Geometry.PrevWorldPosition, material.PositionOffset);
 	output.Position = PROJECT_POINT(float4(output.Geometry.WorldPosition, 1), ViewProjectionMatrix);
 #endif
 
@@ -532,7 +553,7 @@ VertexOutput VS_Skinned(ModelInput_Skinned input)
 	// Apply world position offset per-vertex
 #if USE_POSITION_OFFSET
 	output.Geometry.WorldPosition += material.PositionOffset;
-	output.Geometry.PrevWorldPosition += material.PositionOffset;
+	output.Geometry.PrevWorldPosition += GetPrevPositionOffset(materialInput, output.Geometry.PrevWorldPosition, material.PositionOffset);
 	output.Position = PROJECT_POINT(float4(output.Geometry.WorldPosition, 1), ViewProjectionMatrix);
 #endif
 

@@ -1118,6 +1118,8 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
     bindParams.BindViewData();
     MaterialShaderDataPerDraw perDraw;
     perDraw.DrawObjectsOffset = Float3::Zero;
+    perDraw.PrevDrawObjectsOffset = Float3::Zero;
+    perDraw.DrawPadding0 = 0.0f;
     GPUConstantBuffer* perDrawCB = IMaterial::BindParameters::PerDrawConstants;
     context->BindCB(2, perDrawCB); // TODO: use rootSignature/pushConstants on D3D12/Vulkan
     constexpr int32 vbMax = ARRAY_COUNT(DrawCall::Geometry.VertexBuffers);
@@ -1206,8 +1208,10 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                     bindParams.DrawCall->Material->Bind(bindParams);
                     bindParams.ObjectBuffer = objectBuffer;
                     perDraw.DrawObjectsOffset = (Float3)(batch.ObjectsOrigin - renderContext.View.Origin);
+                    perDraw.PrevDrawObjectsOffset = (Float3)(batch.ObjectsOrigin - renderContext.View.PrevOrigin);
                     context->UpdateCB(perDrawCB, &perDraw);
                     perDraw.DrawObjectsOffset = Float3::Zero;
+                    perDraw.PrevDrawObjectsOffset = Float3::Zero;
 
                     Platform::MemoryCopy(vb, drawCall.Geometry.VertexBuffers, sizeof(DrawCall::Geometry.VertexBuffers));
                     Platform::MemoryCopy(vbOffsets, drawCall.Geometry.VertexBuffersOffsets, sizeof(DrawCall::Geometry.VertexBuffersOffsets));
@@ -1272,6 +1276,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                     context->BindIB(drawCall.Geometry.IndexBuffer);
                     context->BindVB(GetVB(drawCall.Geometry.VertexBuffers, vbMax), drawCall.Geometry.VertexBuffersOffsets);
                     perDraw.DrawObjectsOffset = (Float3)(batch.ObjectsOrigin - renderContext.View.Origin);
+                    perDraw.PrevDrawObjectsOffset = (Float3)(batch.ObjectsOrigin - renderContext.View.PrevOrigin);
                     for (int32 j = 0; j < drawCall.InstanceCount; j++)
                     {
                         perDraw.DrawObjectIndex = batch.ObjectsStartIndex + j;
@@ -1279,6 +1284,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                         context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, 1, 0, 0, drawCall.Draw.StartIndex);
                     }
                     perDraw.DrawObjectsOffset = Float3::Zero;
+                    perDraw.PrevDrawObjectsOffset = Float3::Zero;
                     continue;
                 }
 

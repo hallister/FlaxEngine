@@ -177,7 +177,7 @@ cbuffer ViewData : register(b1)
     float3 ViewPos;
     float ViewFar;
     float3 ViewDir;
-    float TimeParam;
+    float ViewTimeParam;
     float4 ViewInfo;
     float4 ScreenSize;
     float4 TemporalAAJitter;
@@ -186,9 +186,17 @@ cbuffer ViewData : register(b1)
     float MaterialTextureMipBias;
     float ViewPadding0;
     float TestValue;
-    float ScaledTimeParam;
+    float ViewScaledTimeParam;
     float4 ForegroundInfo; // x: foreground layers mask (as uint), y: near plane, zw: clip-space depth squeeze (z = w * ForegroundInfo.z + ForegroundInfo.w)
+    float PrevViewTimeParam;
+    float PrevViewScaledTimeParam;
+    float MotionVectorsPass; // 1 when drawing the motion vectors, otherwise 0
+    float ViewPadding1;
 };
+
+// Time used by the materials (unscaled and scaled). Not a constant so a material can be evaluated at the previous frame time (for motion vectors)
+static float TimeParam = ViewTimeParam;
+static float ScaledTimeParam = ViewScaledTimeParam;
 #endif
 
 #if USE_PER_VIEW_CONSTANTS
@@ -205,9 +213,12 @@ float4 ApplyForegroundDepth(float4 position, ObjectData object)
 #if USE_PER_DRAW_CONSTANTS
 cbuffer DrawData : register(b2)
 {
-    // Added to the drawn objects' translations (now and last frame): an external objects buffer's origin from the view's (see BatchedDrawCall::ObjectsOrigin), otherwise zero
+    // Added to the drawn objects' translations: an external objects buffer's origin from the view's (see BatchedDrawCall::ObjectsOrigin), otherwise zero
     float3 DrawObjectsOffset;
     uint DrawObjectIndex;
+    // The same for the previous frame's translations, from the view's previous origin
+    float3 PrevDrawObjectsOffset;
+    float DrawPadding0;
 };
 
 // Loads the object data, moved by the draw's objects offset
@@ -215,7 +226,7 @@ ObjectData LoadDrawObject(Buffer<float4> objectsBuffer, uint objectIndex)
 {
     ObjectData object = LoadObject(objectsBuffer, objectIndex);
     object.WorldMatrix[3].xyz += DrawObjectsOffset;
-    object.PrevWorldMatrix[3].xyz += DrawObjectsOffset;
+    object.PrevWorldMatrix[3].xyz += PrevDrawObjectsOffset;
     return object;
 }
 #endif

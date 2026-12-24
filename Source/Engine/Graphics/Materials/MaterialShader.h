@@ -10,7 +10,7 @@
 /// <summary>
 /// Current materials shader version.
 /// </summary>
-#define MATERIAL_GRAPH_VERSION 190
+#define MATERIAL_GRAPH_VERSION 191
 
 class Material;
 class GPUShader;
@@ -21,6 +21,8 @@ class MemoryReadStream;
 GPU_CB_STRUCT(MaterialShaderDataPerDraw {
     Float3 DrawObjectsOffset;
     uint32 DrawObjectIndex;
+    Float3 PrevDrawObjectsOffset;
+    float DrawPadding0;
     });
 
 /// <summary>

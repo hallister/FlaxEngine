@@ -328,6 +328,7 @@ void SkinnedMesh::Draw(const RenderContext& renderContext, const SkinnedMeshBone
     drawCall.ObjectRadius = (float)_sphere.Radius * drawCall.World.GetScaleVector().GetAbsolute().MaxValue();
     drawCall.Surface.GeometrySize = _box.GetSize();
     drawCall.Surface.PrevWorld = world;
+    drawCall.Surface.PrevWorld.SetTranslation(world.GetTranslation() + Float3(renderContext.View.Origin - renderContext.View.PrevOrigin)); // Previous frame transform is relative to the previous view origin
     drawCall.Surface.Skinning = pose.PrevBonesOffset != 0 ? DrawCall::SkinningMode::WithPrevBones : DrawCall::SkinningMode::Active;
     drawCall.Surface.SkinningBones = pose.BoneMatrices;
     drawCall.Surface.SkinningBonesOffset = pose.BoneOffset;
