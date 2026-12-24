@@ -495,11 +495,15 @@ void GPUDevice::RemoveResource(GPUResource* resource)
 {
     _resourcesLock.Lock();
     const int32 index = resource->_deviceIndex;
-    ASSERT(_resources.IsValidIndex(index) && _resources[index] == resource);
-    _resources.RemoveAt(index);
-    if (index < _resources.Count())
-        _resources[index]->_deviceIndex = index; // The last resource has been moved into the removed place
-    resource->_deviceIndex = -1;
+    const bool isValid = _resources.IsValidIndex(index) && _resources[index] == resource;
+    ASSERT(isValid);
+    if (isValid)
+    {
+        _resources.RemoveAt(index);
+        if (index < _resources.Count())
+            _resources[index]->_deviceIndex = index; // The last resource has been moved into the removed place
+        resource->_deviceIndex = -1;
+    }
     _resourcesLock.Unlock();
 }
 
