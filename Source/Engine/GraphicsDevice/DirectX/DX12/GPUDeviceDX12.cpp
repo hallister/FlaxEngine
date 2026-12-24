@@ -872,7 +872,8 @@ bool GPUDeviceDX12::Init()
     D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
     allocatorDesc.pDevice = _device;
     allocatorDesc.pAdapter = dxgiAdapter;
-    allocatorDesc.Flags = D3D12MA_RECOMMENDED_ALLOCATOR_FLAGS;
+    // Place small buffers in shared heaps too: each one with its own memory takes around 0.4 ms to create (with stalls up to 20 ms) and 0.2 ms to release. It costs 64 kB per buffer, but the most common small buffers (vertex and index) use SmallBuffersDX12.
+    allocatorDesc.Flags = (D3D12MA::ALLOCATOR_FLAGS)(D3D12MA_RECOMMENDED_ALLOCATOR_FLAGS | D3D12MA::ALLOCATOR_FLAG_DONT_PREFER_SMALL_BUFFERS_COMMITTED);
     allocatorDesc.pAllocationCallbacks = &allocationCallbacks;
     hr = D3D12MA::CreateAllocator(&allocatorDesc, &Allocator);
     LOG_DIRECTX_RESULT_WITH_RETURN(hr, true);
