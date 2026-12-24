@@ -1124,8 +1124,12 @@ static void LogRemovedDevice(ID3D12Device* device)
 
 #endif
 
+// TEST ONLY: in Particles.cpp
+extern void LogGPUParticlesDrawChecks();
+
 void GPUDeviceDX12::OnCrash()
 {
+    LogGPUParticlesDrawChecks();
 #if defined(__ID3D12DeviceRemovedExtendedData1_FWD_DEFINED__) && LOG_ENABLE
     LogRemovedDevice(_device);
 #endif

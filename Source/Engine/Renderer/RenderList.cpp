@@ -1013,6 +1013,20 @@ FORCE_INLINE Span<GPUBuffer*> GetVB(GPUBuffer* const* ptr, int32 maxSize)
     return ToSpan<GPUBuffer*>(ptr, maxSize);
 }
 
+// TEST ONLY: names each indirect draw with its material in the lost device report
+static void DrawIndirectNamed(GPUContext* context, const DrawCall& drawCall)
+{
+#if GPU_ALLOW_PROFILE_EVENTS
+    const auto* material = dynamic_cast<const MaterialBase*>(drawCall.Material);
+    const String name = material ? material->ToString() : String(TEXT("Unknown material"));
+    context->EventBegin(*name);
+#endif
+    context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+#if GPU_ALLOW_PROFILE_EVENTS
+    context->EventEnd();
+#endif
+}
+
 void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsList& list, RenderList* drawCallsList, GPUTextureView* input)
 {
     ASSERT_LOW_LAYER(Platform::AtomicRead(&drawCallsList->PendingAsyncDraws) == 0); // Async draws not waited for (RenderContextBatch.FlushWaitLabels)
@@ -1179,7 +1193,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                     context->BindVB(GetVB(drawCall.Geometry.VertexBuffers, vbMax), drawCall.Geometry.VertexBuffersOffsets);
                     if (drawCall.InstanceCount == 0)
                     {
-                        context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+                        DrawIndirectNamed(context, drawCall);
                     }
                     else
                     {
@@ -1217,7 +1231,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                     vb[3] = _instanceBuffer.GetBuffer();
 
                     if (drawCall.InstanceCount == 0)
-                        context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+                        DrawIndirectNamed(context, drawCall);
                     else
                         context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, drawCall.InstanceCount, (int32)batch.ObjectsStartIndex, 0, drawCall.Draw.StartIndex);
                     context->UpdateCB(perDrawCB, &perDraw);
@@ -1235,7 +1249,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
 
                 if (drawCall.InstanceCount == 0)
                 {
-                    context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+                    DrawIndirectNamed(context, drawCall);
                 }
                 else
                 {
@@ -1317,7 +1331,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
 
                 if (drawCall.InstanceCount == 0)
                 {
-                    context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+                    DrawIndirectNamed(context, drawCall);
                 }
                 else
                 {
@@ -1345,7 +1359,7 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
 
                 if (drawCall.InstanceCount == 0)
                 {
-                    context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
+                    DrawIndirectNamed(context, drawCall);
                 }
                 else
                 {

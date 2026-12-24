@@ -1711,6 +1711,36 @@ RETRY_ATLAS_SETUP:
     shadows.ShadowsBuffer.Flush(context);
     shadows.ShadowsBufferView = shadows.ShadowsBuffer.GetBuffer()->View();
 
+    // TEST ONLY: does the GPU get the same shadows data?
+    if (GPUDevice::Instance->GetRendererType() == RendererType::DirectX12)
+    {
+        for (RenderLightData* light : shadowedLights)
+        {
+            if (light->HasShadow && light->ShadowsBufferAddress != 0 && shadows.Lights[light->ID].TilesCount == 0)
+                LOG(Warning, "[Shadows Check] A light with a shadow but no tiles");
+        }
+        constexpr uint32 checkSize = 4096;
+        static struct { GPUBuffer* Readback; const byte* Mapped; uint64 Frame; Array<byte> Data; } checks[16];
+        static int32 checkIndex = 0;
+        auto& check = checks[checkIndex];
+        if (check.Frame == 0 || check.Frame + 5 < Engine::FrameCount)
+        {
+            checkIndex = (checkIndex + 1) % ARRAY_COUNT(checks);
+            if (check.Mapped && check.Data.HasItems() && Platform::MemoryCompare(check.Mapped, check.Data.Get(), check.Data.Count()) != 0)
+                LOG(Warning, "[Shadows Check] The shadows data of frame {} differs on the GPU", check.Frame);
+            if (!check.Readback)
+            {
+                check.Readback = GPUDevice::Instance->CreateBuffer(TEXT("ShadowsBufferReadback"));
+                if (!check.Readback->Init(GPUBufferDescription::Typed(checkSize / sizeof(Float4), PixelFormat::R32G32B32A32_Float).ToStagingReadback()))
+                    check.Mapped = (const byte*)check.Readback->Map(GPUResourceMapMode::Read);
+            }
+            check.Frame = Engine::FrameCount;
+            check.Data.Set(shadows.ShadowsBuffer.Data.Get(), Math::Min<int32>(shadows.ShadowsBuffer.Data.Count(), checkSize));
+            if (check.Mapped)
+                context->CopyBuffer(check.Readback, shadows.ShadowsBuffer.GetBuffer(), check.Data.Count());
+        }
+    }
+
 #if COMPILE_WITH_PROFILER
     UpdateDumpShadows(&shadows);
 #endif

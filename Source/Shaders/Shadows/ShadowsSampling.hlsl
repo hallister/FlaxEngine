@@ -471,6 +471,7 @@ ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadow
     if (light.ShadowsBufferAddress == 0)
         return result; // No shadow assigned
     ShadowData shadow = LoadShadowsBuffer(shadowsBuffer, light.ShadowsBufferAddress);
+    shadow.TilesCount = clamp(shadow.TilesCount, 1, MaxNumCascades); // Never loop on invalid data (0 tiles would wrap around below)
 
     // Create a blend factor which is one before and at the fade plane
     float viewDepth = gBuffer.ViewPos.z;

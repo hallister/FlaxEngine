@@ -663,6 +663,54 @@ struct GPUEmitterDraw
 Array<GPUEmitterDraw> GPUEmitterDraws;
 GPUBuffer* GPUIndirectArgsBuffer = nullptr;
 
+// TEST ONLY: copies of the indirect draw arguments as the GPU had them, readable after the device is lost
+struct GPUParticlesDrawCheck
+{
+    struct Item
+    {
+        String Emitter;
+        String Material;
+        int32 Capacity;
+        int32 CountMax;
+        uint32 IndicesCount;
+    };
+
+    static constexpr uint32 MaxItems = 128;
+    static constexpr uint32 CountOverCapacity = 2; // Spawning past the capacity still counts up
+
+    GPUBuffer* Readback = nullptr;
+    const GPUDrawIndexedIndirectArgs* Args = nullptr;
+    uint64 Frame = 0;
+    Array<Item> Items;
+
+    void Check(bool all) const
+    {
+        if (!Args)
+            return;
+        for (int32 i = 0; i < Items.Count(); i++)
+        {
+            const Item& item = Items[i];
+            const GPUDrawIndexedIndirectArgs args = Args[i];
+            const bool bad = args.InstanceCount > (uint32)item.Capacity * CountOverCapacity || args.IndicesCount != item.IndicesCount || args.StartIndex != 0 || args.StartVertex != 0 || args.StartInstance != 0;
+            if (bad || all)
+                LOG(Warning, "[GPU Particles Check]{} frame {} draw {}: instances {}, indices {} (expected {}), start {} {} {}, capacity {}, count max {}, emitter {}, material {}", bad ? TEXT(" BAD") : TEXT(""), Frame, i, args.InstanceCount, args.IndicesCount, item.IndicesCount, args.StartIndex, args.StartVertex, args.StartInstance, item.Capacity, item.CountMax, item.Emitter, item.Material);
+        }
+    }
+};
+GPUParticlesDrawCheck GPUParticlesDrawChecks[32];
+int32 GPUParticlesDrawChecksIndex = 0;
+
+void LogGPUParticlesDrawChecks()
+{
+    LOG(Warning, "[GPU Particles Check] Device lost at frame {}, the last draws' arguments:", Engine::FrameCount);
+    for (int32 i = 0; i < ARRAY_COUNT(GPUParticlesDrawChecks); i++)
+    {
+        const auto& check = GPUParticlesDrawChecks[(GPUParticlesDrawChecksIndex + i) % ARRAY_COUNT(GPUParticlesDrawChecks)];
+        if (check.Frame + 5 >= Engine::FrameCount)
+            check.Check(true);
+    }
+}
+
 #if COMPILE_WITH_DEV_ENV
 
 void OnShaderReloading(Asset* obj)
@@ -678,6 +726,12 @@ void CleanupGPUParticlesSorting()
     GPUParticlesSorting = nullptr;
     GPUEmitterDraws.Resize(0);
     SAFE_DELETE_GPU_RESOURCE(GPUIndirectArgsBuffer);
+    for (auto& check : GPUParticlesDrawChecks)
+    {
+        check.Args = nullptr;
+        check.Items.Resize(0);
+        SAFE_DELETE_GPU_RESOURCE(check.Readback);
+    }
 }
 
 void DrawEmittersGPU(GPUContext* context, RenderContextBatch& renderContextBatch)
@@ -731,6 +785,28 @@ void DrawEmittersGPU(GPUContext* context, RenderContextBatch& renderContextBatch
     if (GPUIndirectArgsBuffer->GetSize() < indirectArgsCapacity)
         GPUIndirectArgsBuffer->Init(GPUBufferDescription::Argument(indirectArgsCapacity));
 
+    // TEST ONLY: check the arguments of an old draw (the GPU is done with it) and reuse its readback buffer
+    GPUParticlesDrawCheck* check = &GPUParticlesDrawChecks[GPUParticlesDrawChecksIndex];
+    if (GPUDevice::Instance->GetRendererType() != RendererType::DirectX12 || (check->Frame != 0 && check->Frame + 5 >= Engine::FrameCount))
+    {
+        check = nullptr;
+    }
+    else
+    {
+        GPUParticlesDrawChecksIndex = (GPUParticlesDrawChecksIndex + 1) % ARRAY_COUNT(GPUParticlesDrawChecks);
+        check->Check(false);
+        check->Items.Clear();
+        check->Frame = Engine::FrameCount;
+        if (!check->Readback)
+        {
+            check->Readback = GPUDevice::Instance->CreateBuffer(TEXT("ParticleIndirectDrawArgsReadback"));
+            if (!check->Readback->Init(GPUBufferDescription::Argument(GPUParticlesDrawCheck::MaxItems * sizeof(GPUDrawIndexedIndirectArgs)).ToStagingReadback()))
+                check->Args = (const GPUDrawIndexedIndirectArgs*)check->Readback->Map(GPUResourceMapMode::Read);
+        }
+        if (!check->Args)
+            check = nullptr;
+    }
+
     // Build indirect arguments
     uint32 indirectArgsOffset = 0;
     {
@@ -765,6 +841,8 @@ void DrawEmittersGPU(GPUContext* context, RenderContextBatch& renderContextBatch
                     // Draw sprite for each particle
                     GPUDrawIndexedIndirectArgs args = { SpriteParticleRenderer::IndexCount, 1, 0, 0, 0 };
                     Platform::MemoryCopy(indirectArgsMemory + indirectArgsOffset, &args, sizeof(args));
+                    if (check)
+                        check->Items.Add({ emitter->ToString(), material->ToString(), draw.Buffer->Capacity, draw.Buffer->GPU.ParticlesCountMax, args.IndicesCount });
                     indirectArgsOffset += sizeof(args);
                     break;
                 }
@@ -789,6 +867,8 @@ void DrawEmittersGPU(GPUContext* context, RenderContextBatch& renderContextBatch
                         // Draw mesh for each particle
                         GPUDrawIndexedIndirectArgs args = { (uint32)mesh.GetTriangleCount() * 3, 1, 0, 0, 0 };
                         Platform::MemoryCopy(indirectArgsMemory + indirectArgsOffset, &args, sizeof(args));
+                        if (check)
+                            check->Items.Add({ emitter->ToString(), material->ToString(), draw.Buffer->Capacity, draw.Buffer->GPU.ParticlesCountMax, args.IndicesCount });
                         indirectArgsOffset += sizeof(args);
                     }
                     break;
@@ -855,6 +935,14 @@ void DrawEmittersGPU(GPUContext* context, RenderContextBatch& renderContextBatch
                 }
                 }
             }
+        }
+
+        // TEST ONLY: keep a copy of what the draws get
+        if (check && indirectArgsOffset != 0)
+        {
+            if (check->Items.Count() > GPUParticlesDrawCheck::MaxItems)
+                check->Items.Resize(GPUParticlesDrawCheck::MaxItems);
+            context->CopyBuffer(check->Readback, GPUIndirectArgsBuffer, Math::Min<uint32>(indirectArgsOffset, GPUParticlesDrawCheck::MaxItems * sizeof(GPUDrawIndexedIndirectArgs)));
         }
     }
     indirectArgsOffset = 0;
