@@ -485,7 +485,8 @@ bool GPUDevice::CanDraw()
 void GPUDevice::AddResource(GPUResource* resource)
 {
     _resourcesLock.Lock();
-    ASSERT(resource && !_resources.Contains(resource));
+    ASSERT(resource && resource->_deviceIndex == -1);
+    resource->_deviceIndex = _resources.Count();
     _resources.Add(resource);
     _resourcesLock.Unlock();
 }
@@ -493,8 +494,12 @@ void GPUDevice::AddResource(GPUResource* resource)
 void GPUDevice::RemoveResource(GPUResource* resource)
 {
     _resourcesLock.Lock();
-    ASSERT(resource && _resources.Contains(resource));
-    _resources.Remove(resource);
+    const int32 index = resource->_deviceIndex;
+    ASSERT(_resources.IsValidIndex(index) && _resources[index] == resource);
+    _resources.RemoveAt(index);
+    if (index < _resources.Count())
+        _resources[index]->_deviceIndex = index; // The last resource has been moved into the removed place
+    resource->_deviceIndex = -1;
     _resourcesLock.Unlock();
 }
 
