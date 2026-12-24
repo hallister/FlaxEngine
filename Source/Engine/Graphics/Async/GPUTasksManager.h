@@ -81,6 +81,9 @@ public:
     /// <returns>The amount of tasks added to the buffer.</returns>
     int32 RequestWork(GPUTask** buffer, int32 maxCount);
 
+    // TEST ONLY: buffer uploads left for the next frames
+    int32 CountWaitingBufferUploads() const;
+
 public:
     // [Object]
     String ToString() const override;

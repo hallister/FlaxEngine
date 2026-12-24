@@ -199,6 +199,17 @@ int32 GPUTasksManager::RequestWork(GPUTask** buffer, int32 maxCount)
     return count;
 }
 
+int32 GPUTasksManager::CountWaitingBufferUploads() const
+{
+    int32 result = 0;
+    for (GPUTask* task : _buffers[_bufferIndex])
+    {
+        if (task->GetType() == GPUTask::Type::UploadBuffer && task->GetState() == TaskState::Queued)
+            result++;
+    }
+    return result;
+}
+
 String GPUTasksManager::ToString() const
 {
     return TEXT("GPU Tasks Manager");

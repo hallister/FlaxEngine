@@ -7,6 +7,7 @@
 #include "Tasks/GPUUploadBufferTask.h"
 #include "Engine/Graphics/GPUDevice.h"
 #include "Engine/Graphics/GPUPass.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Profiler/ProfilerCPU.h"
 #include "Engine/Profiler/ProfilerGPU.h"
 
@@ -58,6 +59,11 @@ void DefaultGPUTasksExecutor::FrameBegin()
         }
         count = tasksLeft > 0 ? tasksManager->RequestWork(buffer, tasksLeft) : 0;
     }
+
+    // TEST ONLY: these buffers can be drawn this frame without their data
+    const int32 waiting = tasksManager->CountWaitingBufferUploads();
+    if (waiting != 0)
+        LOG(Warning, "{} buffer uploads wait for the next frame", waiting);
 }
 
 void DefaultGPUTasksExecutor::FrameEnd()
