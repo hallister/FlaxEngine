@@ -6,6 +6,7 @@
 
 #include "Engine/Core/Collections/Array.h"
 #include "Engine/Graphics/GPUResource.h"
+#include "Engine/Platform/CriticalSection.h"
 #include "../IncludeDirectXHeaders.h"
 
 class DescriptorHeapPoolDX12;
@@ -64,6 +65,7 @@ private:
     uint32 _descriptorsCount;
     bool _shaderVisible;
     Array<uint32> _usage;
+    CriticalSection _locker;
 
 public:
 
@@ -114,6 +116,7 @@ private:
     uint32 _descriptorsCountPerHeap;
     bool _shaderVisible;
     Array<DescriptorHeapWithSlotsDX12*, InlinedAllocation<32>> _heaps;
+    CriticalSection _locker;
 
 public:
 
