@@ -692,8 +692,10 @@ struct GPUParticlesDrawCheck
             const Item& item = Items[i];
             const GPUDrawIndexedIndirectArgs args = Args[i];
             const bool bad = args.InstanceCount > (uint32)item.Capacity * CountOverCapacity || args.IndicesCount != item.IndicesCount || args.StartIndex != 0 || args.StartVertex != 0 || args.StartInstance != 0;
-            if (bad || all)
-                LOG(Warning, "[GPU Particles Check]{} frame {} draw {}: instances {}, indices {} (expected {}), start {} {} {}, capacity {}, count max {}, emitter {}, material {}", bad ? TEXT(" BAD") : TEXT(""), Frame, i, args.InstanceCount, args.IndicesCount, item.IndicesCount, args.StartIndex, args.StartVertex, args.StartInstance, item.Capacity, item.CountMax, item.Emitter, item.Material);
+            static int32 aboveMax = 0;
+            const bool above = !bad && args.InstanceCount > (uint32)item.CountMax && ++aboveMax <= 50; // The GPU counted more particles than were ever spawned
+            if (bad || all || above)
+                LOG(Warning, "[GPU Particles Check]{} frame {} draw {}: instances {}, indices {} (expected {}), start {} {} {}, capacity {}, count max {}, emitter {}, material {}", bad ? TEXT(" BAD") : (above ? TEXT(" ABOVE MAX") : TEXT("")), Frame, i, args.InstanceCount, args.IndicesCount, item.IndicesCount, args.StartIndex, args.StartVertex, args.StartInstance, item.Capacity, item.CountMax, item.Emitter, item.Material);
         }
     }
 };
