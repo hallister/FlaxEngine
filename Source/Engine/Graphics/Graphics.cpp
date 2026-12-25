@@ -3,11 +3,17 @@
 #include "Graphics.h"
 #include "GPUDevice.h"
 #include "PixelFormatExtensions.h"
+#include "RenderTask.h"
 #include "Async/GPUTasksManager.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Config/GraphicsSettings.h"
 #include "Engine/Engine/CommandLine.h"
+#include "Engine/Engine/Engine.h"
 #include "Engine/Engine/EngineService.h"
+#include "Engine/Engine/Globals.h"
+#include "Engine/Level/Level.h"
+#include "Engine/Platform/File.h"
+#include "Engine/Platform/FileSystem.h"
 #include "Engine/Profiler/ProfilerGPU.h"
 #include "Engine/Profiler/ProfilerMemory.h"
 #if !USE_EDITOR
@@ -30,6 +36,7 @@ bool Graphics::GICascadesBlending = false;
 int32 Graphics::GlobalSurfaceAtlasResolution = 2048;
 PostProcessSettings Graphics::PostProcessSettings;
 bool Graphics::GammaColorSpace = true;
+bool Graphics::PreferredRendererFailed = false;
 bool Graphics::SpreadWorkload = true;
 #if !BUILD_RELEASE || USE_EDITOR
 float Graphics::TestValue = 0.0f;
@@ -60,11 +67,123 @@ public:
     }
 
     bool Init() override;
+    void Update() override;
     void BeforeExit() override;
     void Dispose() override;
 };
 
 GraphicsService GraphicsServiceInstance;
+
+namespace
+{
+    // Added after the renderer name in the file while the game starts with it. Found at the next start, it means that the last one crashed.
+    const Char* PreferredRendererStartingSuffix = TEXT(" (starting)");
+
+    RendererType PreferredRenderer = RendererType::Unknown;
+    bool PreferredRendererLoaded = false;
+    bool PreferredRendererStarting = false;
+    bool PreferredRendererPresented = false;
+
+    String GetPreferredRendererPath()
+    {
+        return Globals::ProductLocalFolder / TEXT("PreferredRenderer.txt");
+    }
+
+    // Reads the saved renderer, returns true if the last start with it hasn't been completed
+    bool LoadPreferredRenderer()
+    {
+        PreferredRendererLoaded = true;
+        PreferredRenderer = RendererType::Unknown;
+        const String path = GetPreferredRendererPath();
+        String name;
+        if (!FileSystem::FileExists(path) || File::ReadAllText(path, name))
+            return false;
+        name = name.TrimTrailing();
+        const StringView suffix(PreferredRendererStartingSuffix);
+        const bool starting = name.EndsWith(suffix);
+        if (starting)
+            name = name.Left(name.Length() - suffix.Length());
+        for (int32 i = 1; i < (int32)RendererType::MAX; i++)
+        {
+            if (name == ::ToString((RendererType)i))
+            {
+                PreferredRenderer = (RendererType)i;
+                return starting;
+            }
+        }
+        return false;
+    }
+
+    void SavePreferredRenderer()
+    {
+        const String path = GetPreferredRendererPath();
+        if (PreferredRenderer == RendererType::Unknown)
+        {
+            if (FileSystem::FileExists(path) && FileSystem::DeleteFile(path))
+                LOG(Warning, "Failed to clear the preferred renderer at '{0}'", path);
+            return;
+        }
+        if (!FileSystem::DirectoryExists(Globals::ProductLocalFolder))
+            FileSystem::CreateDirectory(Globals::ProductLocalFolder);
+        String text(::ToString(PreferredRenderer));
+        if (PreferredRendererStarting)
+            text += PreferredRendererStartingSuffix;
+        if (File::WriteAllText(path, text, Encoding::ANSI))
+            LOG(Warning, "Failed to save the preferred renderer to '{0}'", path);
+    }
+}
+
+RendererType Graphics::GetPreferredRenderer()
+{
+    if (!PreferredRendererLoaded)
+        LoadPreferredRenderer();
+    return PreferredRenderer;
+}
+
+void Graphics::SetPreferredRenderer(RendererType value)
+{
+    if (value >= RendererType::MAX)
+        value = RendererType::Unknown;
+    if (value == GetPreferredRenderer())
+        return;
+    PreferredRenderer = value;
+    PreferredRendererStarting = false;
+    SavePreferredRenderer();
+}
+
+// The start with the preferred renderer is done once a frame with the first scene is presented (splash screen is drawn before it)
+void OnPreferredRendererPresent(RenderTask* task)
+{
+    PreferredRendererPresented = true;
+}
+
+void OnPreferredRendererSceneLoaded(Scene* scene, const Guid& sceneId)
+{
+    if (PreferredRendererStarting && MainRenderTask::Instance)
+    {
+        MainRenderTask::Instance->Present.Unbind<OnPreferredRendererPresent>();
+        MainRenderTask::Instance->Present.Bind<OnPreferredRendererPresent>();
+    }
+}
+
+void EndPreferredRendererStart()
+{
+    Level::SceneLoaded.Unbind<OnPreferredRendererSceneLoaded>();
+    if (MainRenderTask::Instance)
+        MainRenderTask::Instance->Present.Unbind<OnPreferredRendererPresent>();
+    PreferredRendererPresented = false;
+    if (PreferredRendererStarting)
+    {
+        PreferredRendererStarting = false;
+        SavePreferredRenderer();
+    }
+}
+
+void GraphicsService::Update()
+{
+    if (PreferredRendererPresented)
+        EndPreferredRendererStart();
+}
 
 void GraphicsSettings::Apply()
 {
@@ -114,6 +233,31 @@ bool GraphicsService::Init()
     PixelFormatExtensions::Init();
     GPUDevice* device = nullptr;
 
+    // Use the backend picked for the game, unless the command line forces one
+    RendererType preferred = RendererType::Unknown;
+#if !USE_EDITOR
+    const auto& options = CommandLine::Options;
+    if (!options.Null.IsTrue() && !options.Vulkan.IsTrue() && !options.D3D12.IsTrue() && !options.D3D11.IsTrue() && !options.D3D10.IsTrue())
+    {
+        if (LoadPreferredRenderer())
+        {
+            // Don't let a renderer that crashes break every start of the game
+            LOG(Warning, "The last start with {0} hasn't been completed. Using the default renderer.", ::ToString(PreferredRenderer));
+            Graphics::PreferredRendererFailed = true;
+            PreferredRenderer = RendererType::Unknown;
+            SavePreferredRenderer();
+        }
+        preferred = PreferredRenderer;
+        if (preferred != RendererType::Unknown)
+        {
+            LOG(Info, "Preferred renderer: {0}", ::ToString(preferred));
+            PreferredRendererStarting = true;
+            SavePreferredRenderer();
+            Level::SceneLoaded.Bind<OnPreferredRendererSceneLoaded>();
+        }
+    }
+#endif
+
     // Null
     if (!device && CommandLine::Options.Null.IsTrue())
     {
@@ -125,7 +269,7 @@ bool GraphicsService::Init()
     }
 
     // Vulkan
-    if (!device && CommandLine::Options.Vulkan.IsTrue())
+    if (!device && (CommandLine::Options.Vulkan.IsTrue() || preferred == RendererType::Vulkan))
     {
 #if GRAPHICS_API_VULKAN
         device = CreateGPUDeviceVulkan();
@@ -135,7 +279,7 @@ bool GraphicsService::Init()
     }
 
     // DirectX 12
-    if (!device && CommandLine::Options.D3D12.IsTrue())
+    if (!device && (CommandLine::Options.D3D12.IsTrue() || preferred == RendererType::DirectX12))
     {
 #if GRAPHICS_API_DIRECTX12
         if (Platform::IsWindows10())
@@ -148,7 +292,7 @@ bool GraphicsService::Init()
     }
 
     // DirectX 11 and DirectX 10
-    if (!device && (CommandLine::Options.D3D11.IsTrue() || CommandLine::Options.D3D10.IsTrue()))
+    if (!device && (CommandLine::Options.D3D11.IsTrue() || CommandLine::Options.D3D10.IsTrue() || preferred == RendererType::DirectX11))
     {
 #if GRAPHICS_API_DIRECTX11
         device = CreateGPUDeviceDX11();
@@ -238,6 +382,10 @@ bool GraphicsService::Init()
 
 void GraphicsService::BeforeExit()
 {
+    // Closing the game early is not a crash
+    if (PreferredRendererStarting && Engine::FatalError == FatalErrorType::None)
+        EndPreferredRendererStart();
+
     if (GPUDevice::Instance)
     {
         // Start disposing

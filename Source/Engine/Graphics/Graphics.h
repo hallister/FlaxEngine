@@ -94,6 +94,11 @@ public:
     /// </summary>
     API_FIELD(ReadOnly) static bool GammaColorSpace;
 
+    /// <summary>
+    /// True if the last start of the game with the PreferredRenderer crashed before the first scene was drawn. This start uses the platform default and the preference is cleared.
+    /// </summary>
+    API_FIELD(ReadOnly) static bool PreferredRendererFailed;
+
 public:
     /// <summary>
     /// Debug utility to toggle graphics workloads amortization over several frames by systems such as shadows mapping, global illumination or surface atlas. Can be used to test performance in the worst-case scenario (eg. camera-cut).
@@ -163,6 +168,19 @@ public:
     };
 
 public:
+    /// <summary>
+    /// Gets the rendering backend that the game prefers to start with. Unknown if not set (the platform default is used).
+    /// </summary>
+    API_PROPERTY() static RendererType GetPreferredRenderer();
+
+    /// <summary>
+    /// Sets the rendering backend that the game prefers to start with (eg. picked by the player in the game options). Unknown clears it.
+    /// It's saved in the product local folder and used the next time the game starts, if the backend is supported by the build (see platform settings) and by the device, otherwise the platform default is used.
+    /// If a start with it crashes before the first scene is drawn, then it's cleared the next time the game starts (see PreferredRendererFailed).
+    /// Command line switches (eg. -d3d11) are used over it. Not used by the Editor.
+    /// </summary>
+    API_PROPERTY() static void SetPreferredRenderer(RendererType value);
+
     /// <summary>
     /// Disposes the device.
     /// </summary>
