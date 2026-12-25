@@ -5,6 +5,7 @@
 #include "DescriptorHeapDX12.h"
 #include "GPUDeviceDX12.h"
 #include "Engine/GraphicsDevice/DirectX/RenderToolsDX.h"
+#include "Engine/Threading/Threading.h"
 
 void DescriptorHeapWithSlotsDX12::Slot::CreateSRV(GPUDeviceDX12* device, ID3D12Resource* resource, D3D12_SHADER_RESOURCE_VIEW_DESC* desc)
 {
@@ -85,6 +86,8 @@ bool DescriptorHeapWithSlotsDX12::Create(D3D12_DESCRIPTOR_HEAP_TYPE type, uint32
 
 bool DescriptorHeapWithSlotsDX12::TryToGetUnusedSlot(uint32& index)
 {
+    // Resources can be created and released on any thread (eg. particle buffers in jobs), two of them cannot get the same slot
+    ScopeLock lock(_locker);
     for (int32 i = 0; i < _usage.Count(); i++)
     {
         uint32& value = _usage[i];
@@ -110,6 +113,7 @@ bool DescriptorHeapWithSlotsDX12::TryToGetUnusedSlot(uint32& index)
 
 void DescriptorHeapWithSlotsDX12::ReleaseSlot(uint32 index)
 {
+    ScopeLock lock(_locker);
     uint32& value = _usage[index / 32];
     const uint32 mask = 1 << (index & 31);
     //ASSERT_LOW_LAYER((value & mask) == mask);
@@ -131,6 +135,7 @@ DescriptorHeapPoolDX12::DescriptorHeapPoolDX12(GPUDeviceDX12* device, D3D12_DESC
 
 void DescriptorHeapPoolDX12::AllocateSlot(DescriptorHeapWithSlotsDX12*& heap, uint32& slot)
 {
+    ScopeLock lock(_locker);
     for (int32 i = 0; i < _heaps.Count(); i++)
     {
         if (_heaps[i]->TryToGetUnusedSlot(slot))
