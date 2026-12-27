@@ -227,8 +227,8 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                 continue;
 
             // When instance is culled due to distance/size it needs to fade out (not pop out)
-            bool culled = 
-                Float3::Distance(context.LodViewPosition, sphere.Center) - (float)sphere.Radius >= instance.CullDistance ||
+            const bool culledByDistance = Float3::Distance(context.LodViewPosition, sphere.Center) - (float)sphere.Radius >= instance.CullDistance;
+            const bool culled = culledByDistance ||
                 RenderTools::ComputeBoundsScreenRadiusSquared(sphere.Center, (float)sphere.Radius, context.RenderContext.View) * context.ViewScreenSizeSq < context.MinObjectPixelSizeSq;
 
             // Select a proper LOD index (model may be culled)
@@ -254,14 +254,13 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                         // Check if end transition
                         if (instance.DrawStateLODTransition == 255)
                         {
-                            instance.DrawStatePrevLOD = lodIndex;
+                            instance.DrawStatePrevLOD = -1;
                         }
                         else
                         {
                             const auto prevLOD = context.ClampLODIndex(instance.DrawStatePrevLOD);
                             const float normalizedProgress = static_cast<float>(instance.DrawStateLODTransition) * (1.0f / 255.0f);
                             DrawInstance(context, instance, prevLOD, normalizedProgress, drawCallsLists, result);
-                            instance.DrawStatePrevFrame = frame;
                         }
                     }
                     else if (instance.DrawStateLODTransition < 255)
@@ -269,12 +268,23 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                         const auto prevLOD = context.ClampLODIndex(instance.DrawStatePrevLOD);
                         const float normalizedProgress = static_cast<float>(instance.DrawStateLODTransition) * (1.0f / 255.0f);
                         DrawInstance(context, instance, prevLOD, normalizedProgress, drawCallsLists, result);
-                        if (transitionLOD)
-                            instance.DrawStatePrevFrame = frame;
+                    }
+                    else if (lodIndex == -1 || culledByDistance)
+                    {
+                        // Main view hasn't started the fade-out yet (shadows can be rendered before it)
+                        DrawInstance(context, instance, context.ClampLODIndex(instance.DrawStatePrevLOD), 0.0f, drawCallsLists, result);
                     }
                 }
+                else if (transitionLOD && modelFrame <= frame)
+                {
+                    // Nothing to fade out
+                    instance.DrawStatePrevLOD = -1;
+                    instance.DrawStateLODTransition = 255;
+                }
+
+                // Keep the state updated when culled so instance fades in only if it was in the view during the last frame (not when it comes back to the view)
                 if (transitionLOD)
-                    instance.CachedDrawCulled = culled;
+                    instance.DrawStatePrevFrame = frame;
                 continue;
             }
             lodIndex += context.RenderContext.View.ModelLODBias;
@@ -309,23 +319,20 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                 // Check if there was a gap between frames in drawing this model instance
                 else if (modelFrame < frame || instance.DrawStatePrevLOD == -1)
                 {
-                    if (instance.CachedDrawCulled)
-                    {
-                        // Start fade in transition
-                        instance.DrawStatePrevLOD = -1;
-                        instance.DrawStateLODTransition = 0;
-                    }
-                    else
-                    {
-                        // Reset state
-                        instance.DrawStatePrevLOD = lodIndex;
-                        instance.DrawStateLODTransition = 255;
-                    }
+                    // Reset state
+                    instance.DrawStatePrevLOD = lodIndex;
+                    instance.DrawStateLODTransition = 255;
                 }
             }
+            else if (modelFrame == frame && instance.DrawStatePrevLOD == -1 && instance.DrawStateLODTransition == 255 && context.DitheredLODTransition)
+            {
+                // Main view hasn't started the fade-in yet (shadows can be rendered before it)
+                continue;
+            }
 
-            // Draw
-            if (instance.DrawStatePrevLOD == lodIndex || instance.DrawStateLODTransition == 255)
+            // Draw (shadows ignore the transition stopped when instance went out of the main view)
+            const bool ignoreTransition = !transitionLOD && modelFrame != frame;
+            if (instance.DrawStatePrevLOD == lodIndex || instance.DrawStateLODTransition == 255 || ignoreTransition)
             {
                 DrawInstance(context, instance, lodIndex, 0.0f, drawCallsLists, result);
             }
@@ -345,10 +352,7 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
             //DebugDraw::DrawSphere(instance.Bounds, Color::YellowGreen);
 
             if (transitionLOD)
-            {
                 instance.DrawStatePrevFrame = frame;
-                instance.CachedDrawCulled = culled;
-            }
         }
     }
 }
