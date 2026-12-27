@@ -218,8 +218,8 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                 continue;
 
             // When instance is culled due to distance/size it needs to fade out (not pop out)
-            bool culled = 
-                Float3::Distance(context.LodViewPosition, sphere.Center) - (float)sphere.Radius >= instance.CullDistance ||
+            const bool culledByDistance = Float3::Distance(context.LodViewPosition, sphere.Center) - (float)sphere.Radius >= instance.CullDistance;
+            const bool culled = culledByDistance ||
                 RenderTools::ComputeBoundsScreenRadiusSquared(sphere.Center, (float)sphere.Radius, context.RenderContext.View) * context.ViewScreenSizeSq < context.MinObjectPixelSizeSq;
 
             // Select a proper LOD index (model may be culled)
@@ -259,6 +259,11 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                         const auto prevLOD = context.ClampLODIndex(instance.DrawStatePrevLOD);
                         const float normalizedProgress = static_cast<float>(instance.DrawStateLODTransition) * (1.0f / 255.0f);
                         DrawInstance(context, instance, prevLOD, normalizedProgress, drawCallsLists, result);
+                    }
+                    else if (lodIndex == -1 || culledByDistance)
+                    {
+                        // Main view hasn't started the fade-out yet (shadows can be rendered before it)
+                        DrawInstance(context, instance, context.ClampLODIndex(instance.DrawStatePrevLOD), 0.0f, drawCallsLists, result);
                     }
                 }
                 else if (transitionLOD && modelFrame <= frame)
@@ -309,6 +314,11 @@ void Foliage::DrawCluster(DrawContext& context, FoliageCluster* cluster, DrawCal
                     instance.DrawStatePrevLOD = lodIndex;
                     instance.DrawStateLODTransition = 255;
                 }
+            }
+            else if (modelFrame == frame && instance.DrawStatePrevLOD == -1 && instance.DrawStateLODTransition == 255 && context.DitheredLODTransition)
+            {
+                // Main view hasn't started the fade-in yet (shadows can be rendered before it)
+                continue;
             }
 
             // Draw (shadows ignore the transition stopped when instance went out of the main view)
