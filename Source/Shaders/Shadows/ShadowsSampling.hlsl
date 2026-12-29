@@ -494,7 +494,7 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
 #endif
 
 #if SHADOWS_PCSS
-    // PCSS keeps its filter size in world units so further cascades don't need sharpening (it turns partial shadows, eg. of leaves or fences, into full ones)
+    // PCSS keeps its filter size in world units so further cascades don't need sharpening (it turns partial shadows, eg. of leaves or fences, into full ones). Transmission shadow above reads a single depth without that filter so it keeps the sharpening
     shadow.Sharpness = surfaceSharpness;
 #endif
     result.SurfaceShadow = PostProcessShadow(shadow, result.SurfaceShadow);
