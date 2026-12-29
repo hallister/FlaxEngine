@@ -36,6 +36,10 @@
 // The distance to the caster (in shadow map tile texels) over which directional light PCSS widens its smallest filter, so shadows in further cascades reach their casters
 #define SHADOWS_PCSS_CONTACT_DISTANCE 8.0f
 #endif
+#ifndef SHADOWS_PCSS_SOURCE_SCALE
+// Directional light source size scale for PCSS, keeps shapes in shadows of thin casters (eg. trees) without changing the light's specular highlight
+#define SHADOWS_PCSS_SOURCE_SCALE 0.5f
+#endif
 
 #include "./Flax/Shadows/ShadowsCommon.hlsl"
 #include "./Flax/GBufferCommon.hlsl"
@@ -472,7 +476,7 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
 
     // Sample shadow map
 #if SHADOWS_PCSS
-    float sourceAngle = light.SourceRadius; // tan(SourceAngle * DegreesToRadians * 0.5);
+    float sourceAngle = light.SourceRadius * SHADOWS_PCSS_SOURCE_SCALE; // SourceRadius = tan(SourceAngle * DegreesToRadians * 0.5);
     // Keep the smallest blur the same size in world units as the first cascade's (further cascades' texels are larger, so the same count of texels blurred them more), but never under half a texel, or a quarter right by the caster
     float minRadiusTexels = max(SHADOWS_PCSS_MIN_RADIUS * cascadeScale, 0.5f);
     float contactRadiusTexels = max(SHADOWS_PCSS_MIN_RADIUS * cascadeScale, 0.25f);
