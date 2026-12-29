@@ -32,6 +32,10 @@
 // Directional light PCSS samples depth bias per unit of the distance from the filter center, hides self-shadowing where normal (eg. from a normal map) doesn't match the geometry
 #define SHADOWS_PCSS_CONE_BIAS 0.15f
 #endif
+#ifndef SHADOWS_PCSS_CONTACT_DISTANCE
+// The distance to the caster (in shadow map tile texels) over which directional light PCSS widens its smallest filter, so shadows in further cascades reach their casters
+#define SHADOWS_PCSS_CONTACT_DISTANCE 8.0f
+#endif
 
 #include "./Flax/Shadows/ShadowsCommon.hlsl"
 #include "./Flax/GBufferCommon.hlsl"
@@ -353,7 +357,7 @@ float3 GetDirectionalLightReceiverPlane(ShadowTileData shadowTile, float3 normal
 }
 
 // [Percentage-Closer Soft Shadows, Randima Fernando, NVIDIA]
-float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth, float4 shadowToAtlas, float sourceAngle, float minRadiusTexels = SHADOWS_PCSS_MIN_RADIUS, float3 receiverPlane = float3(0, 0, 0))
+float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth, float4 shadowToAtlas, float sourceAngle, float minRadiusTexels = SHADOWS_PCSS_MIN_RADIUS, float contactRadiusTexels = SHADOWS_PCSS_MIN_RADIUS, float3 receiverPlane = float3(0, 0, 0))
 {
     // Scale samples to shadow map tile
     float2 shadowMapSize;
@@ -379,12 +383,14 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
     float searchRadius = sourceAngle * saturate(sceneDepth - 0.02f) / sceneDepth;
 #endif
     searchRadius = max(searchRadius, minRadius);
+    float searchStart = minRadius * 0.5f;
+    float searchGrowth = log2(searchRadius / searchStart);
     uint blockers = 0;
     float avgBlockerDistance = 0.0f;
     for (uint i = 0; i < SHADOWS_PCSS_SAMPLES; i++)
     {
-        // Put more samples near the center, as the search is wide enough to miss small casters
-        float2 offset = VogelPoints[i] * (length(VogelPoints[i]) * searchRadius);
+        // Spread samples evenly over the scales between the smallest filter and the whole search, which is wide enough to miss small casters
+        float2 offset = normalize(VogelPoints[i]) * (searchStart * exp2(searchGrowth * dot(VogelPoints[i], VogelPoints[i])));
         offset = SampleShadowPCSSRotate(offset, rotation);
         offset = shadowMapUV + offset;
         offset = clamp(offset, uvMin, uvMax);
@@ -411,7 +417,8 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
 #endif
 #endif
     float filterRadius = penumbra * sourceAngle;
-    filterRadius = max(filterRadius, minRadius); // Don't use too small filter near blockers to avoid jagged edges
+    float contact = saturate(avgBlockerDistance * resolution / SHADOWS_PCSS_CONTACT_DISTANCE);
+    filterRadius = max(filterRadius, lerp(contactRadiusTexels / resolution, minRadius, contact)); // Don't use too small filter near blockers to avoid jagged edges
 
     // Filter shadowmap
     float shadow = 0.0f;
@@ -466,9 +473,10 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
     // Sample shadow map
 #if SHADOWS_PCSS
     float sourceAngle = light.SourceRadius; // tan(SourceAngle * DegreesToRadians * 0.5);
-    // Keep the smallest blur the same size in world units as the first cascade's (further cascades' texels are larger, so the same count of texels blurred them more), but never under half a texel
+    // Keep the smallest blur the same size in world units as the first cascade's (further cascades' texels are larger, so the same count of texels blurred them more), but never under half a texel, or a quarter right by the caster
     float minRadiusTexels = max(SHADOWS_PCSS_MIN_RADIUS * cascadeScale, 0.5f);
-    result.SurfaceShadow = SampleShadowMapPCSS(shadowMap, shadowMapUV, shadowPosition.z, shadowTile.ShadowToAtlas, sourceAngle, minRadiusTexels, GetDirectionalLightReceiverPlane(shadowTile, gBuffer.Normal, NoL));
+    float contactRadiusTexels = max(SHADOWS_PCSS_MIN_RADIUS * cascadeScale, 0.25f);
+    result.SurfaceShadow = SampleShadowMapPCSS(shadowMap, shadowMapUV, shadowPosition.z, shadowTile.ShadowToAtlas, sourceAngle, minRadiusTexels, contactRadiusTexels, GetDirectionalLightReceiverPlane(shadowTile, gBuffer.Normal, NoL));
 #else
     result.SurfaceShadow = SampleShadowMapOptimizedPCF(shadowMap, shadowMapUV, shadowPosition.z);
 #endif
