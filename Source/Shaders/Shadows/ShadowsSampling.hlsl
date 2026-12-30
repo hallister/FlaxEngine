@@ -24,6 +24,22 @@
 // The largest slope the slope-scaled depth bias follows (tan(angle)), so surfaces nearly edge-on to the light don't get a huge bias
 #define SHADOWS_CSM_SLOPE_BIAS_MAX 2.0f
 #endif
+#ifndef SHADOWS_PCSS_PLANE_SLOPE_MAX
+// The largest slope of the lit surface to the light (tan(angle)) that directional light PCSS samples follow, so normal maps on surfaces nearly edge-on to the light don't tilt them too far
+#define SHADOWS_PCSS_PLANE_SLOPE_MAX 5.0f
+#endif
+#ifndef SHADOWS_PCSS_CONE_BIAS
+// Directional light PCSS samples depth bias per unit of the distance from the filter center, hides self-shadowing where normal (eg. from a normal map) doesn't match the geometry
+#define SHADOWS_PCSS_CONE_BIAS 0.15f
+#endif
+#ifndef SHADOWS_PCSS_CONTACT_DISTANCE
+// The distance to the caster (in shadow map tile texels) over which directional light PCSS widens its smallest filter, so shadows in further cascades reach their casters
+#define SHADOWS_PCSS_CONTACT_DISTANCE 8.0f
+#endif
+#ifndef SHADOWS_PCSS_SOURCE_SCALE
+// Directional light source size scale for PCSS, keeps shapes in shadows of thin casters (eg. trees) without changing the light's specular highlight
+#define SHADOWS_PCSS_SOURCE_SCALE 0.5f
+#endif
 
 #include "./Flax/Shadows/ShadowsCommon.hlsl"
 #include "./Flax/GBufferCommon.hlsl"
@@ -45,6 +61,12 @@
 #define LOAD_SHADOW_MAP(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerPointClamp, shadowUV, 0).r
 #else
 #define LOAD_SHADOW_MAP(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerLinearClamp, shadowUV, 0).r
+#endif
+// Reads depth of a single texel (blended depth of a caster and what's behind it isn't a depth of anything)
+#if defined(WGSL)
+#define LOAD_SHADOW_MAP_POINT(shadowMap, shadowUV) SAMPLE_RT_DEPTH(shadowMap, shadowUV)
+#else
+#define LOAD_SHADOW_MAP_POINT(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerPointClamp, shadowUV, 0).r
 #endif
 
 float4 GetShadowMask(ShadowSample shadow)
@@ -307,8 +329,39 @@ float2 SampleShadowPCSSRotate(float2 pos, float2 rotation)
     return float2(pos.x * rotation.x - pos.y * rotation.y, pos.y * rotation.x + pos.x * rotation.y);
 }
 
+// Gets the depth to compare with the shadow map at the given offset from the shaded point: the depth of the lit surface there, so a surface tilted to the light doesn't shadow itself within a wide filter
+// Where: receiverPlane.xy - surface depth change per shadow tile UV, receiverPlane.z - bias per shadow tile UV
+float GetShadowReceiverDepth(float sceneDepth, float2 atlasOffset, float4 shadowToAtlas, float3 receiverPlane)
+{
+    float2 tileOffset = atlasOffset / shadowToAtlas.xy;
+    float depth = sceneDepth + dot(tileOffset, receiverPlane.xy);
+    float bias = length(tileOffset) * receiverPlane.z;
+    // Keep it in front of the empty shadow map
+#if REVERSE_Z
+    return max(depth + bias, min(sceneDepth, 0.0001f));
+#else
+    return min(depth - bias, max(sceneDepth, 0.9999f));
+#endif
+}
+
+// Gets the receiver plane for SampleShadowMapPCSS of the surface lit by the directional light (its shadow projection has the same scale on all axes)
+float3 GetDirectionalLightReceiverPlane(ShadowTileData shadowTile, float3 normal, float NoL)
+{
+    float2 slope = 0;
+    if (NoL > 0)
+    {
+        float3 shadowNormal = mul(normal, (float3x3)shadowTile.WorldToShadow);
+        shadowNormal /= max(length(shadowNormal), 1e-10f);
+        slope = shadowNormal.xy / max(abs(shadowNormal.z), 0.001f);
+        if (shadowNormal.z > 0)
+            slope = -slope;
+        slope *= min(SHADOWS_PCSS_PLANE_SLOPE_MAX / max(length(slope), 0.001f), 1.0f);
+    }
+    return float3(slope, SHADOWS_PCSS_CONE_BIAS);
+}
+
 // [Percentage-Closer Soft Shadows, Randima Fernando, NVIDIA]
-float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth, float4 shadowToAtlas, float sourceAngle, float minRadiusTexels = SHADOWS_PCSS_MIN_RADIUS)
+float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth, float4 shadowToAtlas, float sourceAngle, float minRadiusTexels = SHADOWS_PCSS_MIN_RADIUS, float contactRadiusTexels = SHADOWS_PCSS_MIN_RADIUS, float3 receiverPlane = float3(0, 0, 0))
 {
     // Scale samples to shadow map tile
     float2 shadowMapSize;
@@ -334,19 +387,23 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
     float searchRadius = sourceAngle * saturate(sceneDepth - 0.02f) / sceneDepth;
 #endif
     searchRadius = max(searchRadius, minRadius);
+    float searchStart = minRadius * 0.5f;
+    float searchGrowth = log2(searchRadius / searchStart);
     uint blockers = 0;
     float avgBlockerDistance = 0.0f;
     for (uint i = 0; i < SHADOWS_PCSS_SAMPLES; i++)
     {
-        float2 offset = VogelPoints[i] * searchRadius;
+        // Spread samples evenly over the scales between the smallest filter and the whole search, which is wide enough to miss small casters
+        float2 offset = normalize(VogelPoints[i]) * (searchStart * exp2(searchGrowth * dot(VogelPoints[i], VogelPoints[i])));
         offset = SampleShadowPCSSRotate(offset, rotation);
         offset = shadowMapUV + offset;
         offset = clamp(offset, uvMin, uvMax);
-        float shadowMapDepth = LOAD_SHADOW_MAP(shadowMap, offset);
-        if (DEPTH_CMP(shadowMapDepth, sceneDepth))
+        float shadowMapDepth = LOAD_SHADOW_MAP_POINT(shadowMap, offset);
+        float receiverDepth = GetShadowReceiverDepth(sceneDepth, offset - shadowMapUV, shadowToAtlas, receiverPlane);
+        if (DEPTH_CMP(shadowMapDepth, receiverDepth))
         {
             blockers++;
-            avgBlockerDistance += shadowMapDepth;
+            avgBlockerDistance += DEPTH_DIFF(receiverDepth, shadowMapDepth);
         }
     }
     if (blockers < 1)
@@ -354,7 +411,7 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
     avgBlockerDistance /= blockers;
 
     // Calculate penumbra size
-    float penumbra = max(DEPTH_DIFF(sceneDepth, avgBlockerDistance), 0.0);
+    float penumbra = avgBlockerDistance;
 #if VULKAN
     // Fix shadow bias issues on Vulkan
 #if REVERSE_Z
@@ -364,7 +421,8 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
 #endif
 #endif
     float filterRadius = penumbra * sourceAngle;
-    filterRadius = max(filterRadius, minRadius); // Don't use too small filter near blockers to avoid jagged edges
+    float contact = saturate(avgBlockerDistance * resolution / SHADOWS_PCSS_CONTACT_DISTANCE);
+    filterRadius = max(filterRadius, lerp(contactRadiusTexels / resolution, minRadius, contact)); // Don't use too small filter near blockers to avoid jagged edges
 
     // Filter shadowmap
     float shadow = 0.0f;
@@ -374,10 +432,11 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
         offset = SampleShadowPCSSRotate(offset, rotation);
         offset = shadowMapUV + offset;
         offset = clamp(offset, uvMin, uvMax);
-#if REVERSE_Z
-        shadow += LOAD_SHADOW_MAP(shadowMap, offset) < sceneDepth;
+        float receiverDepth = GetShadowReceiverDepth(sceneDepth, offset - shadowMapUV, shadowToAtlas, receiverPlane);
+#if FEATURE_LEVEL >= FEATURE_LEVEL_SM5 || defined(WGSL)
+        shadow += SAMPLE_SHADOW_MAP(shadowMap, offset, receiverDepth); // Blend results of the depth test, not depths
 #else
-        shadow += LOAD_SHADOW_MAP(shadowMap, offset) > sceneDepth;
+        shadow += DEPTH_CMP(receiverDepth, LOAD_SHADOW_MAP_POINT(shadowMap, offset));
 #endif
     }
     return shadow / (float)SHADOWS_PCSS_SAMPLES;
@@ -417,13 +476,16 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
 
     // Sample shadow map
 #if SHADOWS_PCSS
-    float sourceAngle = light.SourceRadius; // tan(SourceAngle * DegreesToRadians * 0.5);
-    // Keep the smallest blur the same size in world units as the first cascade's (further cascades' texels are larger, so the same count of texels blurred them more), but never under half a texel
+    float sourceAngle = light.SourceRadius * SHADOWS_PCSS_SOURCE_SCALE; // SourceRadius = tan(SourceAngle * DegreesToRadians * 0.5);
+    // Keep the smallest blur the same size in world units as the first cascade's (further cascades' texels are larger, so the same count of texels blurred them more), but never under half a texel, or a quarter right by the caster
     float minRadiusTexels = max(SHADOWS_PCSS_MIN_RADIUS * cascadeScale, 0.5f);
-    result.SurfaceShadow = SampleShadowMapPCSS(shadowMap, shadowMapUV, shadowPosition.z, shadowTile.ShadowToAtlas, sourceAngle, minRadiusTexels);
+    float contactRadiusTexels = max(SHADOWS_PCSS_MIN_RADIUS * cascadeScale, 0.25f);
+    result.SurfaceShadow = SampleShadowMapPCSS(shadowMap, shadowMapUV, shadowPosition.z, shadowTile.ShadowToAtlas, sourceAngle, minRadiusTexels, contactRadiusTexels, GetDirectionalLightReceiverPlane(shadowTile, gBuffer.Normal, NoL));
 #else
     result.SurfaceShadow = SampleShadowMapOptimizedPCF(shadowMap, shadowMapUV, shadowPosition.z);
 #endif
+
+    float surfaceSharpness = shadow.Sharpness;
 
     // Increase the sharpness for higher cascades to match the filter radius
     const float SharpnessScale[MaxNumCascades] = { 1.0f, 1.5f, 3.0f, 3.5f };
@@ -443,6 +505,10 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
 	}
 #endif
 
+#if SHADOWS_PCSS
+    // PCSS keeps its filter size in world units so further cascades don't need sharpening (it turns partial shadows, eg. of leaves or fences, into full ones). Transmission shadow above reads a single depth without that filter so it keeps the sharpening
+    shadow.Sharpness = surfaceSharpness;
+#endif
     result.SurfaceShadow = PostProcessShadow(shadow, result.SurfaceShadow);
 
     return result;
