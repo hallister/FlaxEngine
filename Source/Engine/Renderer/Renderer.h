@@ -7,12 +7,14 @@
 class GPUContext;
 class GPUTexture;
 class GPUTextureView;
+class GPUBufferView;
 struct RenderContext;
 struct RenderContextBatch;
 class RenderTask;
 class SceneRenderTask;
 class MaterialBase;
 class Actor;
+class Light;
 
 /// <summary>
 /// High-level rendering service.
@@ -50,6 +52,28 @@ public:
     /// <param name="output">The output texture. Must be valid and created.</param>
     /// <param name="input">The input texture. It's optional.</param>
     API_FUNCTION() static void DrawPostFxMaterial(GPUContext* context, API_PARAM(Ref) const RenderContext& renderContext, MaterialBase* material, GPUTexture* output, GPUTextureView* input);
+
+    /// <summary>
+    /// Gets the shadow maps atlas texture with shadows of all lights in the frame. Can be used after shadow maps rendering (eg. inside postFx) to sample shadows in custom shaders via functions from ShadowsSampling.hlsl.
+    /// </summary>
+    /// <param name="renderContext">The rendering context.</param>
+    /// <returns>The shadow maps atlas (depth texture), or null if there are no shadows rendered in this frame.</returns>
+    API_FUNCTION() static GPUTexture* GetShadowMapAtlas(API_PARAM(Ref) const RenderContext& renderContext);
+
+    /// <summary>
+    /// Gets the buffer with shadows projection data of all lights in the frame (see LoadShadowsBuffer in ShadowsCommon.hlsl). Shadow projections are relative to the render view origin (RenderView.Origin).
+    /// </summary>
+    /// <param name="renderContext">The rendering context.</param>
+    /// <returns>The shadows buffer (typed buffer of float4), or null if there are no shadows rendered in this frame.</returns>
+    API_FUNCTION() static GPUBufferView* GetShadowsBuffer(API_PARAM(Ref) const RenderContext& renderContext);
+
+    /// <summary>
+    /// Gets the address of the light's shadow data inside the shadows buffer (LightData.ShadowsBufferAddress in shaders).
+    /// </summary>
+    /// <param name="renderContext">The rendering context.</param>
+    /// <param name="light">The light (directional, point or spot).</param>
+    /// <returns>The shadow data address, or 0 if the light has no shadow in this frame (eg. it's culled or doesn't cast shadows).</returns>
+    API_FUNCTION() static uint32 GetShadowsBufferAddress(API_PARAM(Ref) const RenderContext& renderContext, const Light* light);
 
     /// <summary>
     /// Invoked drawing of the scene objects (collects draw calls into RenderList for a given RenderContext).
