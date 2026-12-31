@@ -34,6 +34,7 @@
 #include "AntiAliasing/SMAA.h"
 #include "AntiAliasing/ContrastAdaptiveSharpeningPass.h"
 #include "Engine/Level/Actor.h"
+#include "Engine/Level/Actors/Light.h"
 #include "Engine/Level/Level.h"
 #include "Engine/Level/Scene/SceneRendering.h"
 #include "Engine/Core/Config/GraphicsSettings.h"
@@ -339,6 +340,51 @@ void Renderer::DrawPostFxMaterial(GPUContext* context, const RenderContext& rend
 
     context->DrawFullscreenTriangle();
     context->ResetRenderTarget();
+}
+
+GPUTexture* Renderer::GetShadowMapAtlas(const RenderContext& renderContext)
+{
+    CHECK_RETURN(renderContext.Buffers, nullptr);
+    GPUTexture* shadowMapAtlas;
+    GPUBufferView* shadowsBuffer;
+    ShadowsPass::GetShadowAtlas(renderContext.Buffers, shadowMapAtlas, shadowsBuffer);
+    return shadowMapAtlas;
+}
+
+GPUBufferView* Renderer::GetShadowsBuffer(const RenderContext& renderContext)
+{
+    CHECK_RETURN(renderContext.Buffers, nullptr);
+    GPUTexture* shadowMapAtlas;
+    GPUBufferView* shadowsBuffer;
+    ShadowsPass::GetShadowAtlas(renderContext.Buffers, shadowMapAtlas, shadowsBuffer);
+    return shadowsBuffer;
+}
+
+template<typename LightsType>
+static bool FindShadowsBufferAddress(const LightsType& lights, const Guid& id, uint32& result)
+{
+    for (int32 i = 0; i < lights.Count(); i++)
+    {
+        const RenderLightData& light = lights.Get()[i];
+        if (light.ID == id)
+        {
+            result = light.HasShadow ? light.ShadowsBufferAddress : 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32 Renderer::GetShadowsBufferAddress(const RenderContext& renderContext, const Light* light)
+{
+    CHECK_RETURN(renderContext.List && light, 0);
+    const RenderList* list = renderContext.List;
+    const Guid id = light->GetID();
+    uint32 result = 0;
+    if (!FindShadowsBufferAddress(list->DirectionalLights, id, result) &&
+        !FindShadowsBufferAddress(list->SpotLights, id, result))
+        FindShadowsBufferAddress(list->PointLights, id, result);
+    return result;
 }
 
 void Renderer::DrawActors(RenderContext& renderContext, const Array<Actor*>& customActors)
