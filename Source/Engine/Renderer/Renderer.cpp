@@ -361,7 +361,7 @@ GPUBufferView* Renderer::GetShadowsBuffer(const RenderContext& renderContext)
 }
 
 template<typename LightsType>
-bool FindShadowsBufferAddress(const LightsType& lights, const Guid& id, uint32& result)
+static bool FindShadowsBufferAddress(const LightsType& lights, const Guid& id, uint32& result)
 {
     for (int32 i = 0; i < lights.Count(); i++)
     {

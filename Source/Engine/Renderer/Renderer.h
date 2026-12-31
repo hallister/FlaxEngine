@@ -54,7 +54,7 @@ public:
     API_FUNCTION() static void DrawPostFxMaterial(GPUContext* context, API_PARAM(Ref) const RenderContext& renderContext, MaterialBase* material, GPUTexture* output, GPUTextureView* input);
 
     /// <summary>
-    /// Gets the shadow maps atlas texture with shadows of all lights in the frame. Can be used after shadow maps rendering (eg. inside postFx) to sample shadows in custom shaders via functions from ShadowsSampling.hlsl.
+    /// Gets the shadow maps atlas texture with shadows of all lights in the frame. Can be used after shadow maps rendering (eg. inside postFx) to sample shadows in custom shaders via functions from ShadowsSampling.hlsl. When sampling at a custom location (without surface normal), define LIGHTING_NO_DIRECTIONAL as 1 before including it.
     /// </summary>
     /// <param name="renderContext">The rendering context.</param>
     /// <returns>The shadow maps atlas (depth texture), or null if there are no shadows rendered in this frame.</returns>
