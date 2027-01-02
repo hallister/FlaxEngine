@@ -60,8 +60,8 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
         rayLength *= maxRayLength / viewRayLength;
         maxShadowLength = maxRayLength * distanceFade;
 
-        // Fade out as the ray gets down to a few pixels on the screen
-        distanceFade *= saturate(maxRayLength / (pixelWorldSize * 2.0f) - 1.0f);
+        // Fade out as the ray gets down to a few pixels on the screen (or from the start of the limit, if it's that short there already)
+        distanceFade *= saturate(2.0f * maxRayLength / min(pixelWorldSize * 4.0f, viewRayLength) - 1.0f);
         if (distanceFade <= 0.0f)
             return 1.0f;
     }
