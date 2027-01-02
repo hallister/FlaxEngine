@@ -119,6 +119,7 @@ void PointLight::Draw(RenderContextBatch& renderContextBatch)
         data.SourceRadius = SourceRadius;
         data.SourceLength = SourceLength;
         data.ContactShadowsLength = ContactShadowsLength;
+        data.ContactShadowsMaxLength = ContactShadowsMaxLength;
         data.IndirectLightingIntensity = IndirectLightingIntensity;
         data.IESTexture = IESTexture ? IESTexture->GetTexture() : nullptr;
         data.StaticFlags = GetStaticFlags();

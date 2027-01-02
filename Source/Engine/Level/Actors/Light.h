@@ -166,6 +166,12 @@ public:
     float ContactShadowsLength = 0.0f;
 
     /// <summary>
+    /// The maximum length of the rays for contact shadows (in world units). Contact Shadows Length scales with the distance from the camera, so without a limit, contact shadows of distant objects can be several meters long. With the limit they fade out in the distance, where they would get only a few pixels long. Value 0 disables the limit.
+    /// </summary>
+    API_FIELD(Attributes="EditorOrder(99), EditorDisplay(\"Shadow\"), Limit(0.0f, 100000.0f, 0.1f), ValueCategory(Utils.ValueCategory.Distance)")
+    float ContactShadowsMaxLength = 0.0f;
+
+    /// <summary>
     /// Frequency of shadow updates. 1 - every frame, 0.5 - every second frame, 0 - on start or change. It's the inverse value of how many frames should happen in-between shadow map updates (eg. inverse of 0.5 is 2 thus shadow will update every 2nd frame).
     /// </summary>
     API_FIELD(Attributes="EditorOrder(100), EditorDisplay(\"Shadow\", \"Update Rate\"), Limit(0.0f, 1.0f)")

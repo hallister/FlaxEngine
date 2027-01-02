@@ -57,6 +57,7 @@ void DirectionalLight::Draw(RenderContextBatch& renderContextBatch)
         data.SourceAngle = Math::Tan(SourceAngle * DegreesToRadians * 0.5f);
         data.PartitionMode = PartitionMode;
         data.ContactShadowsLength = ContactShadowsLength;
+        data.ContactShadowsMaxLength = ContactShadowsMaxLength;
         data.StaticFlags = GetStaticFlags();
         data.ID = GetID();
         data.ScreenSize = 1.0f;

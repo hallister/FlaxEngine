@@ -17,6 +17,8 @@ uint FrameIndexMod8;
 float TemporalTime;
 float ContactShadowsDistance;
 float ContactShadowsLength;
+float3 Dummy0;
+float ContactShadowsMaxLength;
 META_CB_END
 
 Buffer<float4> ShadowsBuffer : register(t5);
@@ -34,7 +36,7 @@ float GetContactShadowStrength(int shadingModel, float opacity)
     return IsSubsurfaceMode(shadingModel) ? saturate(opacity * 2.0f - 1.0f) : 1.0f;
 }
 
-float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 rayStartWS, float3 rayDirWS, float rayLength, float dither = 0.5f)
+float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 rayStartWS, float3 rayDirWS, float rayLength, float maxRayLength, float dither = 0.5f)
 {
     uint2 depthSize;
     Depth.GetDimensions(depthSize.x, depthSize.y);
@@ -48,10 +50,23 @@ float RayCastScreenSpaceShadow(GBufferData gBufferData, GBufferSample gBuffer, f
 
     // Build start and end points of the trace
     float distanceFade = 1 - saturate(pow(length(gBuffer.WorldPos - gBufferData.ViewPos) / ContactShadowsDistance, 2));
-    float maxShadowLength = gBufferData.InvProjectionMatrix[1][1] * gBuffer.ViewPos.z * rayLength * distanceFade;
+    float pixelWorldSize = 2.0f * gBufferData.InvProjectionMatrix[1][1] * gBuffer.ViewPos.z / (float)depthSize.y;
+    float viewRayLength = gBufferData.InvProjectionMatrix[1][1] * gBuffer.ViewPos.z * rayLength;
+    float maxShadowLength = viewRayLength * distanceFade;
+    BRANCH
+    if (maxRayLength > 0.0f && viewRayLength > maxRayLength)
+    {
+        // Limit the ray in world units. Scale the relative length as it drives the surface thickness too, otherwise things meters above a distant surface would still shadow it
+        rayLength *= maxRayLength / viewRayLength;
+        maxShadowLength = maxRayLength * distanceFade;
+
+        // Fade out as the ray gets down to a few pixels on the screen
+        distanceFade *= saturate(maxRayLength / (pixelWorldSize * 2.0f) - 1.0f);
+        if (distanceFade <= 0.0f)
+            return 1.0f;
+    }
 
     // Start the trace a little off the surface, along its normal, by about the size of a pixel there, so the ray doesn't hit the surface it starts on (on surfaces the light skims, the depth buffer's precision and the per-frame dither made it hit and miss from frame to frame)
-    float pixelWorldSize = 2.0f * gBufferData.InvProjectionMatrix[1][1] * gBuffer.ViewPos.z / (float)depthSize.y;
     rayStartWS += gBuffer.Normal * (pixelWorldSize * 1.5f);
     float4 rayStartCS = PROJECT_POINT(float4(rayStartWS, 1), ViewProjectionMatrix);
     float4 rayDirCS = PROJECT_POINT(float4(rayDirWS * maxShadowLength, 0), ViewProjectionMatrix);
@@ -98,7 +113,7 @@ float GetContactShadow(GBufferData gBufferData, GBufferSample gBuffer, float3 li
     BRANCH
     if (strength < 0.01f) // Half opacity is slightly above 0.5 in 8-bit GBuffer
         return 1.0f;
-    float contactShadow = RayCastScreenSpaceShadow(gBufferData, gBuffer, gBuffer.WorldPos, lightDirection, ContactShadowsLength, dither);
+    float contactShadow = RayCastScreenSpaceShadow(gBufferData, gBuffer, gBuffer.WorldPos, lightDirection, ContactShadowsLength, ContactShadowsMaxLength, dither);
     return lerp(1.0f, contactShadow, strength);
 }
 
