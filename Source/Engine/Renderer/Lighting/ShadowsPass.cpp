@@ -41,6 +41,8 @@ GPU_CB_STRUCT(Data {
     float TemporalTime;
     float ContactShadowsDistance;
     float ContactShadowsLength;
+    Float3 Dummy0;
+    float ContactShadowsMaxLength;
     });
 
 struct ShadowsAtlasRectTile : RectPackNode<uint16>
@@ -1906,6 +1908,7 @@ void ShadowsPass::RenderShadowMask(RenderContextBatch& renderContextBatch, Rende
     sperLight.TemporalTime = renderContext.List->Setup.UseTemporalAAJitter ? RenderTools::ComputeTemporalTime() : 0.0f;
     sperLight.ContactShadowsDistance = light.ShadowsDistance;
     sperLight.ContactShadowsLength = EnumHasAnyFlags(view.Flags, ViewFlags::ContactShadows) ? light.ContactShadowsLength : 0.0f;
+    sperLight.ContactShadowsMaxLength = light.ContactShadowsMaxLength;
     bool isViewInside;
     if (isLocalLight)
     {
